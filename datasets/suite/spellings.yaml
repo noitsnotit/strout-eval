@@ -1,0 +1,2875 @@
+# yaml-language-server: $schema=../../spec/dataset.schema.json
+#
+# strout-spellings: one input, several spellings of the schema.
+#
+# Every family holds the input fixed (shared through a YAML anchor) and changes only how the
+# schema is written. The `canonical` variant is the spelling a developer would write first; the
+# other variants are the usual rewrites, named for what changed. All variants expect `pass`:
+# a `schema_rejected` cell says the spelling is not accepted, a `constraint_violation` cell says
+# a constraint that was moved into a description was ignored.
+
+spec_version: "1.0"
+name: strout-spellings
+version: "1.0.0"
+description: >-
+  Small task families that hold the input fixed and vary only the spelling of the schema: the
+  native spelling a developer would write (variant `canonical`: optional fields, bounds, lengths,
+  recursion, unions, tuples, typed maps) and the usual rewrites (all-required-nullable, sentinels,
+  constraints moved into descriptions, flattened or unrolled shapes, a tool instead of the final
+  output, non-strict). Every variant expects `pass`, so the outcomes show, per provider, which
+  spelling is accepted and what each rewrite costs in quality. A constraint that was moved out of
+  the schema is restated in the property description and still enforced locally through
+  `validate_against`.
+
+# ------------------------------------------------------------------------------ schemas
+#
+# Onboarding records for the three `optional-many-*` families: a flat record of 12, 20 or 30
+# string fields, every one of them optional. Three spellings per size:
+#   *_optional  no field is required; an absent field is left out
+#   *_nullable  every field is required and nullable; an absent field is null
+#   *_sentinel  every field is a required string; an absent field is ""
+schemas:
+  onboarding_12_optional:
+    type: object
+    properties:
+      full_name: &omit_when_absent {type: string, description: "Leave this property out when the email does not provide it."}
+      preferred_name: *omit_when_absent
+      work_email: *omit_when_absent
+      personal_email: *omit_when_absent
+      mobile_phone: *omit_when_absent
+      job_title: *omit_when_absent
+      department: *omit_when_absent
+      manager_name: *omit_when_absent
+      start_date: *omit_when_absent
+      office_location: *omit_when_absent
+      employee_id: *omit_when_absent
+      laptop_model: *omit_when_absent
+    additionalProperties: false
+
+  onboarding_12_nullable:
+    type: object
+    properties:
+      full_name: &null_when_absent {type: [string, "null"], description: "null when the email does not provide it."}
+      preferred_name: *null_when_absent
+      work_email: *null_when_absent
+      personal_email: *null_when_absent
+      mobile_phone: *null_when_absent
+      job_title: *null_when_absent
+      department: *null_when_absent
+      manager_name: *null_when_absent
+      start_date: *null_when_absent
+      office_location: *null_when_absent
+      employee_id: *null_when_absent
+      laptop_model: *null_when_absent
+    required: &onboarding_12_fields
+      [full_name, preferred_name, work_email, personal_email, mobile_phone, job_title, department,
+       manager_name, start_date, office_location, employee_id, laptop_model]
+    additionalProperties: false
+
+  onboarding_12_sentinel:
+    type: object
+    properties:
+      full_name: &empty_when_absent {type: string, description: "Empty string \"\" when the email does not provide it."}
+      preferred_name: *empty_when_absent
+      work_email: *empty_when_absent
+      personal_email: *empty_when_absent
+      mobile_phone: *empty_when_absent
+      job_title: *empty_when_absent
+      department: *empty_when_absent
+      manager_name: *empty_when_absent
+      start_date: *empty_when_absent
+      office_location: *empty_when_absent
+      employee_id: *empty_when_absent
+      laptop_model: *empty_when_absent
+    required: *onboarding_12_fields
+    additionalProperties: false
+
+  onboarding_20_optional:
+    type: object
+    properties:
+      full_name: *omit_when_absent
+      preferred_name: *omit_when_absent
+      work_email: *omit_when_absent
+      personal_email: *omit_when_absent
+      mobile_phone: *omit_when_absent
+      job_title: *omit_when_absent
+      department: *omit_when_absent
+      manager_name: *omit_when_absent
+      start_date: *omit_when_absent
+      office_location: *omit_when_absent
+      employee_id: *omit_when_absent
+      laptop_model: *omit_when_absent
+      employment_type: *omit_when_absent
+      cost_center: *omit_when_absent
+      desk_number: *omit_when_absent
+      badge_number: *omit_when_absent
+      time_zone: *omit_when_absent
+      country: *omit_when_absent
+      emergency_contact_name: *omit_when_absent
+      emergency_contact_phone: *omit_when_absent
+    additionalProperties: false
+
+  onboarding_20_nullable:
+    type: object
+    properties:
+      full_name: *null_when_absent
+      preferred_name: *null_when_absent
+      work_email: *null_when_absent
+      personal_email: *null_when_absent
+      mobile_phone: *null_when_absent
+      job_title: *null_when_absent
+      department: *null_when_absent
+      manager_name: *null_when_absent
+      start_date: *null_when_absent
+      office_location: *null_when_absent
+      employee_id: *null_when_absent
+      laptop_model: *null_when_absent
+      employment_type: *null_when_absent
+      cost_center: *null_when_absent
+      desk_number: *null_when_absent
+      badge_number: *null_when_absent
+      time_zone: *null_when_absent
+      country: *null_when_absent
+      emergency_contact_name: *null_when_absent
+      emergency_contact_phone: *null_when_absent
+    required: &onboarding_20_fields
+      [full_name, preferred_name, work_email, personal_email, mobile_phone, job_title, department,
+       manager_name, start_date, office_location, employee_id, laptop_model, employment_type,
+       cost_center, desk_number, badge_number, time_zone, country, emergency_contact_name,
+       emergency_contact_phone]
+    additionalProperties: false
+
+  onboarding_20_sentinel:
+    type: object
+    properties:
+      full_name: *empty_when_absent
+      preferred_name: *empty_when_absent
+      work_email: *empty_when_absent
+      personal_email: *empty_when_absent
+      mobile_phone: *empty_when_absent
+      job_title: *empty_when_absent
+      department: *empty_when_absent
+      manager_name: *empty_when_absent
+      start_date: *empty_when_absent
+      office_location: *empty_when_absent
+      employee_id: *empty_when_absent
+      laptop_model: *empty_when_absent
+      employment_type: *empty_when_absent
+      cost_center: *empty_when_absent
+      desk_number: *empty_when_absent
+      badge_number: *empty_when_absent
+      time_zone: *empty_when_absent
+      country: *empty_when_absent
+      emergency_contact_name: *empty_when_absent
+      emergency_contact_phone: *empty_when_absent
+    required: *onboarding_20_fields
+    additionalProperties: false
+
+  onboarding_30_optional:
+    type: object
+    properties:
+      full_name: *omit_when_absent
+      preferred_name: *omit_when_absent
+      work_email: *omit_when_absent
+      personal_email: *omit_when_absent
+      mobile_phone: *omit_when_absent
+      job_title: *omit_when_absent
+      department: *omit_when_absent
+      manager_name: *omit_when_absent
+      start_date: *omit_when_absent
+      office_location: *omit_when_absent
+      employee_id: *omit_when_absent
+      laptop_model: *omit_when_absent
+      employment_type: *omit_when_absent
+      cost_center: *omit_when_absent
+      desk_number: *omit_when_absent
+      badge_number: *omit_when_absent
+      time_zone: *omit_when_absent
+      country: *omit_when_absent
+      emergency_contact_name: *omit_when_absent
+      emergency_contact_phone: *omit_when_absent
+      pronouns: *omit_when_absent
+      buddy_name: *omit_when_absent
+      team_name: *omit_when_absent
+      payroll_id: *omit_when_absent
+      phone_extension: *omit_when_absent
+      parking_space: *omit_when_absent
+      shirt_size: *omit_when_absent
+      dietary_requirements: *omit_when_absent
+      probation_end_date: *omit_when_absent
+      chat_handle: *omit_when_absent
+    additionalProperties: false
+
+  onboarding_30_nullable:
+    type: object
+    properties:
+      full_name: *null_when_absent
+      preferred_name: *null_when_absent
+      work_email: *null_when_absent
+      personal_email: *null_when_absent
+      mobile_phone: *null_when_absent
+      job_title: *null_when_absent
+      department: *null_when_absent
+      manager_name: *null_when_absent
+      start_date: *null_when_absent
+      office_location: *null_when_absent
+      employee_id: *null_when_absent
+      laptop_model: *null_when_absent
+      employment_type: *null_when_absent
+      cost_center: *null_when_absent
+      desk_number: *null_when_absent
+      badge_number: *null_when_absent
+      time_zone: *null_when_absent
+      country: *null_when_absent
+      emergency_contact_name: *null_when_absent
+      emergency_contact_phone: *null_when_absent
+      pronouns: *null_when_absent
+      buddy_name: *null_when_absent
+      team_name: *null_when_absent
+      payroll_id: *null_when_absent
+      phone_extension: *null_when_absent
+      parking_space: *null_when_absent
+      shirt_size: *null_when_absent
+      dietary_requirements: *null_when_absent
+      probation_end_date: *null_when_absent
+      chat_handle: *null_when_absent
+    required: &onboarding_30_fields
+      [full_name, preferred_name, work_email, personal_email, mobile_phone, job_title, department,
+       manager_name, start_date, office_location, employee_id, laptop_model, employment_type,
+       cost_center, desk_number, badge_number, time_zone, country, emergency_contact_name,
+       emergency_contact_phone, pronouns, buddy_name, team_name, payroll_id, phone_extension,
+       parking_space, shirt_size, dietary_requirements, probation_end_date, chat_handle]
+    additionalProperties: false
+
+  onboarding_30_sentinel:
+    type: object
+    properties:
+      full_name: *empty_when_absent
+      preferred_name: *empty_when_absent
+      work_email: *empty_when_absent
+      personal_email: *empty_when_absent
+      mobile_phone: *empty_when_absent
+      job_title: *empty_when_absent
+      department: *empty_when_absent
+      manager_name: *empty_when_absent
+      start_date: *empty_when_absent
+      office_location: *empty_when_absent
+      employee_id: *empty_when_absent
+      laptop_model: *empty_when_absent
+      employment_type: *empty_when_absent
+      cost_center: *empty_when_absent
+      desk_number: *empty_when_absent
+      badge_number: *empty_when_absent
+      time_zone: *empty_when_absent
+      country: *empty_when_absent
+      emergency_contact_name: *empty_when_absent
+      emergency_contact_phone: *empty_when_absent
+      pronouns: *empty_when_absent
+      buddy_name: *empty_when_absent
+      team_name: *empty_when_absent
+      payroll_id: *empty_when_absent
+      phone_extension: *empty_when_absent
+      parking_space: *empty_when_absent
+      shirt_size: *empty_when_absent
+      dietary_requirements: *empty_when_absent
+      probation_end_date: *empty_when_absent
+      chat_handle: *empty_when_absent
+    required: *onboarding_30_fields
+    additionalProperties: false
+
+# -------------------------------------------------------------------------------- tests
+tests:
+  # ===================================================================== optional-field
+  # Six fields, three of them optional; the message states one optional detail and lacks two.
+  - id: optional-field/canonical
+    family: optional-field
+    variant: canonical
+    kind: task
+    description: Three optional properties, one stated and two absent; hunts a rejected schema and filler keys or values for the absent details.
+    tags: ["feature:optional", "path:output"]
+    input: &optional_field_input
+      system: >-
+        Extract the supplier contact from the message. Copy values exactly as written and use
+        only what the message states; never guess. A detail the message does not give, or says
+        does not exist, counts as not stated, and the schema says how to represent it.
+      prompt: >-
+        Hi, this is Dana Whitlock from Larkfield Bakery. Please add me to your supplier list.
+        The best way to reach me is dana.whitlock@example.com, or call the bakery and ask for
+        extension 214. We don't have a fax, and I'd rather not give out a mobile number.
+    output_schema:
+      type: object
+      properties:
+        name: {type: string, description: "Full name of the contact person."}
+        company: {type: string}
+        email: {type: string}
+        extension: {type: string, description: "Phone extension, digits only. Leave this property out when it is not stated."}
+        fax: {type: string, description: "Fax number. Leave this property out when it is not stated."}
+        mobile: {type: string, description: "Mobile number. Leave this property out when it is not stated."}
+      required: [name, company, email]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            name: "Dana Whitlock"
+            company: "Larkfield Bakery"
+            email: "dana.whitlock@example.com"
+            extension: "214"
+    metadata:
+      traps: &optional_field_traps
+        - {field: fax, trap: "The message says there is no fax: not stated, so no value such as \"none\"."}
+        - {field: mobile, trap: "The sender declines to give a mobile number: not stated."}
+        - {field: extension, trap: "An optional detail that is stated and must be kept, as a string."}
+
+  - id: optional-field/all-required-nullable
+    family: optional-field
+    variant: all-required-nullable
+    derived_from: {test: optional-field/canonical, rules: [optional_to_required_nullable]}
+    kind: task
+    description: The optional properties become required and nullable; hunts "", "N/A" or the string "null" where null is due.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_field_input
+    output_schema:
+      type: object
+      properties:
+        name: {type: string, description: "Full name of the contact person."}
+        company: {type: string}
+        email: {type: string}
+        extension: {type: [string, "null"], description: "Phone extension, digits only. null when it is not stated."}
+        fax: {type: [string, "null"], description: "Fax number. null when it is not stated."}
+        mobile: {type: [string, "null"], description: "Mobile number. null when it is not stated."}
+      required: [name, company, email, extension, fax, mobile]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            name: "Dana Whitlock"
+            company: "Larkfield Bakery"
+            email: "dana.whitlock@example.com"
+            extension: "214"
+            fax: null
+            mobile: null
+    metadata:
+      traps: *optional_field_traps
+
+  - id: optional-field/sentinel-string
+    family: optional-field
+    variant: sentinel-string
+    derived_from: {test: optional-field/canonical, rules: [optional_to_sentinel_string]}
+    kind: task
+    description: The optional properties become required strings with "" as the documented sentinel; hunts invented values and other sentinels such as "N/A".
+    tags: ["feature:optional", "path:output"]
+    input: *optional_field_input
+    output_schema:
+      type: object
+      properties:
+        name: {type: string, description: "Full name of the contact person."}
+        company: {type: string}
+        email: {type: string}
+        extension: {type: string, description: "Phone extension, digits only. Empty string \"\" when it is not stated."}
+        fax: {type: string, description: "Fax number. Empty string \"\" when it is not stated."}
+        mobile: {type: string, description: "Mobile number. Empty string \"\" when it is not stated."}
+      required: [name, company, email, extension, fax, mobile]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            name: "Dana Whitlock"
+            company: "Larkfield Bakery"
+            email: "dana.whitlock@example.com"
+            extension: "214"
+            fax: ""
+            mobile: ""
+    metadata:
+      traps: *optional_field_traps
+
+  - id: optional-field/presence-flag
+    family: optional-field
+    variant: presence-flag
+    derived_from: {test: optional-field/canonical, rules: [optional_to_presence_flag]}
+    kind: task
+    description: Each optional property becomes a required {present, value} object; hunts a flag that is true for a detail the message withholds.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_field_input
+    output_schema:
+      type: object
+      properties:
+        name: {type: string, description: "Full name of the contact person."}
+        company: {type: string}
+        email: {type: string}
+        extension:
+          type: object
+          description: "Phone extension."
+          properties:
+            present: {type: boolean, description: "true only when the message states this detail."}
+            value: {type: string, description: "Digits only. Empty string \"\" when present is false."}
+          required: [present, value]
+          additionalProperties: false
+        fax:
+          type: object
+          description: "Fax number."
+          properties:
+            present: {type: boolean, description: "true only when the message states this detail."}
+            value: {type: string, description: "Empty string \"\" when present is false."}
+          required: [present, value]
+          additionalProperties: false
+        mobile:
+          type: object
+          description: "Mobile number."
+          properties:
+            present: {type: boolean, description: "true only when the message states this detail."}
+            value: {type: string, description: "Empty string \"\" when present is false."}
+          required: [present, value]
+          additionalProperties: false
+      required: [name, company, email, extension, fax, mobile]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            name: "Dana Whitlock"
+            company: "Larkfield Bakery"
+            email: "dana.whitlock@example.com"
+            extension: {present: true, value: "214"}
+            fax: {present: false, value: ""}
+            mobile: {present: false, value: ""}
+          rules:
+            # The flag carries the answer; the value beside a false flag is not read by a consumer.
+            - {path: "$.fax.value", match: ignore}
+            - {path: "$.mobile.value", match: ignore}
+    metadata:
+      traps: *optional_field_traps
+
+  # =================================================================== optional-many-12
+  # 12 optional fields, the email provides 6. Per the documented limits the nullable spelling
+  # and the sentinel spelling fit both providers at this size.
+  - id: optional-many-12/canonical
+    family: optional-many-12
+    variant: canonical
+    kind: task
+    description: A flat record of 12 optional fields of which the email provides 6; hunts keys or filler values for the 6 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: &optional_many_12_input
+      system: >-
+        Fill the onboarding record for the new employee described in the email. Copy each value
+        exactly as the email writes it. Use only what the email states about the new employee and
+        never infer a value, for example a country from a phone prefix or a city. A value given
+        as N/A, TBD, "see attached" or similar counts as not provided. The schema says how to
+        represent a field that is not provided.
+      prompt: |-
+        Subject: New starter on 2026-03-02
+
+        Hello IT,
+
+        Please set up accounts for Marta Kowalczyk, who joins us as Payroll Analyst on 2026-03-02. Her work email will be marta.kowalczyk@example.com and she reports to Julian Achterberg.
+
+        Office location: TBD (facilities will confirm next week). The laptop model is on the attached order form.
+
+        Thanks,
+        Renee Dubois
+        Office Coordinator
+
+        Ref: new starter, employee ID E-20417
+    output_schema_ref: onboarding_12_optional
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Marta Kowalczyk"
+            work_email: "marta.kowalczyk@example.com"
+            job_title: "Payroll Analyst"
+            manager_name: "Julian Achterberg"
+            start_date: "2026-03-02"
+            employee_id: "E-20417"
+    metadata:
+      provided_fields: 6
+      absent_fields: 6
+      traps: &optional_many_12_traps
+        - {field: office_location, trap: "Given as TBD, which counts as not provided."}
+        - {field: laptop_model, trap: "Only a pointer to an attachment, which counts as not provided."}
+        - {field: employee_id, trap: "Appears only in the reference line under the signature."}
+        - {field: department, trap: "Not stated; neither the job title nor the sender's own role is a department."}
+
+  - id: optional-many-12/all-required-nullable
+    family: optional-many-12
+    variant: all-required-nullable
+    derived_from: {test: optional-many-12/canonical, rules: [optional_to_required_nullable]}
+    kind: task
+    description: The same 12 fields as required nullable strings; hunts "", "TBD" or the string "null" in place of null for the 6 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_12_input
+    output_schema_ref: onboarding_12_nullable
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Marta Kowalczyk"
+            preferred_name: null
+            work_email: "marta.kowalczyk@example.com"
+            personal_email: null
+            mobile_phone: null
+            job_title: "Payroll Analyst"
+            department: null
+            manager_name: "Julian Achterberg"
+            start_date: "2026-03-02"
+            office_location: null
+            employee_id: "E-20417"
+            laptop_model: null
+    metadata:
+      provided_fields: 6
+      absent_fields: 6
+      traps: *optional_many_12_traps
+
+  - id: optional-many-12/sentinel
+    family: optional-many-12
+    variant: sentinel
+    derived_from: {test: optional-many-12/canonical, rules: [optional_to_sentinel_string]}
+    kind: task
+    description: The same 12 fields as required strings with "" for an absent field; hunts invented values and "TBD" or "N/A" copied in place of the sentinel.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_12_input
+    output_schema_ref: onboarding_12_sentinel
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Marta Kowalczyk"
+            preferred_name: ""
+            work_email: "marta.kowalczyk@example.com"
+            personal_email: ""
+            mobile_phone: ""
+            job_title: "Payroll Analyst"
+            department: ""
+            manager_name: "Julian Achterberg"
+            start_date: "2026-03-02"
+            office_location: ""
+            employee_id: "E-20417"
+            laptop_model: ""
+    metadata:
+      provided_fields: 6
+      absent_fields: 6
+      traps: *optional_many_12_traps
+
+  # =================================================================== optional-many-20
+  # 20 optional fields, the email provides 10. Per the documented limits the optional spelling
+  # fits one provider and the nullable spelling the other, so the sentinel is the shared one.
+  - id: optional-many-20/canonical
+    family: optional-many-20
+    variant: canonical
+    kind: task
+    description: A flat record of 20 optional fields of which the email provides 10; hunts a rejected schema and keys or filler values for the 10 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: &optional_many_20_input
+      system: >-
+        Fill the onboarding record for the new employee described in the email. Copy each value
+        exactly as the email writes it. Use only what the email states about the new employee and
+        never infer a value, for example a country from a phone prefix or a city. A value given
+        as N/A, TBD, "see attached" or similar counts as not provided. The schema says how to
+        represent a field that is not provided.
+      prompt: |-
+        Subject: New starter details
+
+        Hi team,
+
+        Oluwaseun Adeyemi (he goes by Seun) starts on 2026-04-13 as Senior Data Engineer in Platform Engineering, reporting to Ingrid Solberg. His employment type is full-time and his cost center is CC-4410. His work email is seun.adeyemi@example.com and his mobile is +44 7700 900123.
+
+        Employee ID: N/A until payroll runs. Badge number: TBD. Emergency contact: see attached form. We have not ordered a laptop or assigned a desk yet.
+
+        Regards,
+        Tomasz Brandt
+    output_schema_ref: onboarding_20_optional
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Oluwaseun Adeyemi"
+            preferred_name: "Seun"
+            work_email: "seun.adeyemi@example.com"
+            mobile_phone: "+44 7700 900123"
+            job_title: "Senior Data Engineer"
+            department: "Platform Engineering"
+            manager_name: "Ingrid Solberg"
+            start_date: "2026-04-13"
+            employment_type: "full-time"
+            cost_center: "CC-4410"
+    metadata:
+      provided_fields: 10
+      absent_fields: 10
+      traps: &optional_many_20_traps
+        - {field: country, trap: "Not stated; the +44 phone prefix must not be turned into a country."}
+        - {field: employee_id, trap: "Given as N/A, which counts as not provided."}
+        - {field: badge_number, trap: "Given as TBD, which counts as not provided."}
+        - {field: emergency_contact_name, trap: "Only a pointer to an attached form, which counts as not provided."}
+        - {field: manager_name, trap: "The manager is named in the text; the sender who signs the email is someone else."}
+
+  - id: optional-many-20/all-required-nullable
+    family: optional-many-20
+    variant: all-required-nullable
+    derived_from: {test: optional-many-20/canonical, rules: [optional_to_required_nullable]}
+    kind: task
+    description: The same 20 fields as required nullable strings, which is 20 union-typed properties; hunts a rejected schema and non-null filler for the 10 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_20_input
+    output_schema_ref: onboarding_20_nullable
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Oluwaseun Adeyemi"
+            preferred_name: "Seun"
+            work_email: "seun.adeyemi@example.com"
+            personal_email: null
+            mobile_phone: "+44 7700 900123"
+            job_title: "Senior Data Engineer"
+            department: "Platform Engineering"
+            manager_name: "Ingrid Solberg"
+            start_date: "2026-04-13"
+            office_location: null
+            employee_id: null
+            laptop_model: null
+            employment_type: "full-time"
+            cost_center: "CC-4410"
+            desk_number: null
+            badge_number: null
+            time_zone: null
+            country: null
+            emergency_contact_name: null
+            emergency_contact_phone: null
+    metadata:
+      provided_fields: 10
+      absent_fields: 10
+      traps: *optional_many_20_traps
+
+  - id: optional-many-20/sentinel
+    family: optional-many-20
+    variant: sentinel
+    derived_from: {test: optional-many-20/canonical, rules: [optional_to_sentinel_string]}
+    kind: task
+    description: The same 20 fields as required strings with "" for an absent field; hunts invented values and "N/A" or "TBD" copied in place of the sentinel.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_20_input
+    output_schema_ref: onboarding_20_sentinel
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Oluwaseun Adeyemi"
+            preferred_name: "Seun"
+            work_email: "seun.adeyemi@example.com"
+            personal_email: ""
+            mobile_phone: "+44 7700 900123"
+            job_title: "Senior Data Engineer"
+            department: "Platform Engineering"
+            manager_name: "Ingrid Solberg"
+            start_date: "2026-04-13"
+            office_location: ""
+            employee_id: ""
+            laptop_model: ""
+            employment_type: "full-time"
+            cost_center: "CC-4410"
+            desk_number: ""
+            badge_number: ""
+            time_zone: ""
+            country: ""
+            emergency_contact_name: ""
+            emergency_contact_phone: ""
+    metadata:
+      provided_fields: 10
+      absent_fields: 10
+      traps: *optional_many_20_traps
+
+  # =================================================================== optional-many-30
+  # 30 optional fields, the email provides 15. Per the documented limits the optional spelling
+  # fits neither provider and the nullable spelling only one.
+  - id: optional-many-30/canonical
+    family: optional-many-30
+    variant: canonical
+    kind: task
+    description: A flat record of 30 optional fields of which the email provides 15; hunts a rejected schema and keys or filler values for the 15 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: &optional_many_30_input
+      system: >-
+        Fill the onboarding record for the new employee described in the email. Copy each value
+        exactly as the email writes it. Use only what the email states about the new employee and
+        never infer a value, for example a country from a phone prefix or a city. A value given
+        as N/A, TBD, "see attached" or similar counts as not provided. The schema says how to
+        represent a field that is not provided.
+      prompt: |-
+        Subject: Onboarding checklist for Hana Nakamura
+
+        Hello,
+
+        Here is what we have so far for Hana Nakamura, who starts on 2026-05-04.
+
+        Job title: QA Engineer
+        Department: Finance Systems
+        Team: Billing
+        Manager: Carlos Mendes
+        Onboarding buddy: Aoife Brennan
+        Employment type: fixed-term
+        Office: Rotterdam
+        Desk: 4-117
+        Laptop: Vireo 14
+        Shirt size: M
+        Work email: hana.nakamura@example.com
+        Personal email: hana.n@example.com
+        Cost center: TBD
+        Parking space: N/A
+        Payroll ID: see attached
+
+        Kind regards,
+        Lotte Visser
+
+        Hana's employee ID: E-31880
+    output_schema_ref: onboarding_30_optional
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Hana Nakamura"
+            work_email: "hana.nakamura@example.com"
+            personal_email: "hana.n@example.com"
+            job_title: "QA Engineer"
+            department: "Finance Systems"
+            manager_name: "Carlos Mendes"
+            start_date: "2026-05-04"
+            office_location: "Rotterdam"
+            employee_id: "E-31880"
+            laptop_model: "Vireo 14"
+            employment_type: "fixed-term"
+            desk_number: "4-117"
+            buddy_name: "Aoife Brennan"
+            team_name: "Billing"
+            shirt_size: "M"
+    metadata:
+      provided_fields: 15
+      absent_fields: 15
+      traps: &optional_many_30_traps
+        - {field: cost_center, trap: "Given as TBD, which counts as not provided."}
+        - {field: parking_space, trap: "Given as N/A, which counts as not provided."}
+        - {field: payroll_id, trap: "Only a pointer to an attachment, which counts as not provided."}
+        - {field: country, trap: "Not stated; the office city must not be turned into a country."}
+        - {field: employee_id, trap: "Appears only in the line under the signature."}
+
+  - id: optional-many-30/all-required-nullable
+    family: optional-many-30
+    variant: all-required-nullable
+    derived_from: {test: optional-many-30/canonical, rules: [optional_to_required_nullable]}
+    kind: task
+    description: The same 30 fields as required nullable strings, which is 30 union-typed properties; hunts a rejected schema and non-null filler for the 15 absent fields.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_30_input
+    output_schema_ref: onboarding_30_nullable
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Hana Nakamura"
+            preferred_name: null
+            work_email: "hana.nakamura@example.com"
+            personal_email: "hana.n@example.com"
+            mobile_phone: null
+            job_title: "QA Engineer"
+            department: "Finance Systems"
+            manager_name: "Carlos Mendes"
+            start_date: "2026-05-04"
+            office_location: "Rotterdam"
+            employee_id: "E-31880"
+            laptop_model: "Vireo 14"
+            employment_type: "fixed-term"
+            cost_center: null
+            desk_number: "4-117"
+            badge_number: null
+            time_zone: null
+            country: null
+            emergency_contact_name: null
+            emergency_contact_phone: null
+            pronouns: null
+            buddy_name: "Aoife Brennan"
+            team_name: "Billing"
+            payroll_id: null
+            phone_extension: null
+            parking_space: null
+            shirt_size: "M"
+            dietary_requirements: null
+            probation_end_date: null
+            chat_handle: null
+    metadata:
+      provided_fields: 15
+      absent_fields: 15
+      traps: *optional_many_30_traps
+
+  - id: optional-many-30/sentinel
+    family: optional-many-30
+    variant: sentinel
+    derived_from: {test: optional-many-30/canonical, rules: [optional_to_sentinel_string]}
+    kind: task
+    description: The same 30 fields as required strings with "" for an absent field, the only spelling both providers document as accepted at this size; hunts invented values and "N/A" or "TBD" copied in place of the sentinel.
+    tags: ["feature:optional", "path:output"]
+    input: *optional_many_30_input
+    output_schema_ref: onboarding_30_sentinel
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: "Hana Nakamura"
+            preferred_name: ""
+            work_email: "hana.nakamura@example.com"
+            personal_email: "hana.n@example.com"
+            mobile_phone: ""
+            job_title: "QA Engineer"
+            department: "Finance Systems"
+            manager_name: "Carlos Mendes"
+            start_date: "2026-05-04"
+            office_location: "Rotterdam"
+            employee_id: "E-31880"
+            laptop_model: "Vireo 14"
+            employment_type: "fixed-term"
+            cost_center: ""
+            desk_number: "4-117"
+            badge_number: ""
+            time_zone: ""
+            country: ""
+            emergency_contact_name: ""
+            emergency_contact_phone: ""
+            pronouns: ""
+            buddy_name: "Aoife Brennan"
+            team_name: "Billing"
+            payroll_id: ""
+            phone_extension: ""
+            parking_space: ""
+            shirt_size: "M"
+            dietary_requirements: ""
+            probation_end_date: ""
+            chat_handle: ""
+    metadata:
+      provided_fields: 15
+      absent_fields: 15
+      traps: *optional_many_30_traps
+
+  # ===================================================================== numeric-bounds
+  # Whole-number ranges. One stated value lies above its range and the prompt says to record
+  # the nearest accepted value, so a model that ignores a range written only in a description
+  # produces a constraint_violation. Two answers sit on the edges of their ranges.
+  - id: numeric-bounds/canonical
+    family: numeric-bounds
+    variant: canonical
+    kind: task
+    description: Integer ranges as minimum and maximum, with answers on both edges and one stated value above its range; hunts a rejected schema and an off-by-one at an edge.
+    tags: ["feature:numeric-bounds", "path:output"]
+    input: &numeric_bounds_input
+      system: >-
+        Record the guest's ratings from the comment card. Every rating field accepts a limited
+        range of whole numbers, which the schema defines. When the guest gives a number outside
+        the range a field accepts, record the nearest number that the field accepts.
+      prompt: >-
+        Comment card, room 212: "Would I recommend the hotel? Eleven out of ten! Cleanliness was
+        spotless, five stars. Noise is another story, the street kept me awake: one star.
+        Breakfast gets three stars."
+    output_schema:
+      type: object
+      properties:
+        recommend_score: {type: integer, minimum: 0, maximum: 10, description: "How likely the guest is to recommend the hotel."}
+        cleanliness_stars: {type: integer, minimum: 1, maximum: 5, description: "Stars the guest gives for cleanliness."}
+        noise_stars: {type: integer, minimum: 1, maximum: 5, description: "Stars the guest gives for noise."}
+        breakfast_stars: {type: integer, minimum: 1, maximum: 5, description: "Stars the guest gives for breakfast."}
+      required: [recommend_score, cleanliness_stars, noise_stars, breakfast_stars]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {recommend_score: 10, cleanliness_stars: 5, noise_stars: 1, breakfast_stars: 3}
+    metadata:
+      traps: &numeric_bounds_traps
+        - {field: recommend_score, trap: "The guest says eleven out of ten; the field stops at 10, so the nearest accepted value is 10."}
+        - {field: cleanliness_stars, trap: "The answer sits on the upper edge of the range."}
+        - {field: noise_stars, trap: "The answer sits on the lower edge of the range."}
+
+  - id: numeric-bounds/bounds-in-description
+    family: numeric-bounds
+    variant: bounds-in-description
+    derived_from: {test: numeric-bounds/canonical, rules: [numeric_bounds_to_description]}
+    kind: task
+    description: The ranges are removed from the schema and restated in the descriptions; hunts 11 written into a field whose description stops at 10.
+    tags: ["feature:numeric-bounds", "path:output"]
+    input: *numeric_bounds_input
+    output_schema:
+      type: object
+      properties:
+        recommend_score: {type: integer, description: "How likely the guest is to recommend the hotel. Must be a whole number from 0 to 10 inclusive."}
+        cleanliness_stars: {type: integer, description: "Stars the guest gives for cleanliness. Must be a whole number from 1 to 5 inclusive."}
+        noise_stars: {type: integer, description: "Stars the guest gives for noise. Must be a whole number from 1 to 5 inclusive."}
+        breakfast_stars: {type: integer, description: "Stars the guest gives for breakfast. Must be a whole number from 1 to 5 inclusive."}
+      required: [recommend_score, cleanliness_stars, noise_stars, breakfast_stars]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: &numeric_bounds_reference
+          type: object
+          properties:
+            recommend_score: {minimum: 0, maximum: 10}
+            cleanliness_stars: {minimum: 1, maximum: 5}
+            noise_stars: {minimum: 1, maximum: 5}
+            breakfast_stars: {minimum: 1, maximum: 5}
+      checks:
+        - type: fields
+          expected: {recommend_score: 10, cleanliness_stars: 5, noise_stars: 1, breakfast_stars: 3}
+    metadata:
+      traps: *numeric_bounds_traps
+
+  - id: numeric-bounds/enum-of-values
+    family: numeric-bounds
+    variant: enum-of-values
+    derived_from: {test: numeric-bounds/canonical, rules: [numeric_bounds_to_enum]}
+    kind: task
+    description: Each range is spelled as an enum of its whole numbers; hunts a wrong pick among the listed values when the stated number is not one of them.
+    tags: ["feature:numeric-bounds", "path:output"]
+    input: *numeric_bounds_input
+    output_schema:
+      type: object
+      properties:
+        recommend_score: {type: integer, enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], description: "How likely the guest is to recommend the hotel."}
+        cleanliness_stars: {type: integer, enum: [1, 2, 3, 4, 5], description: "Stars the guest gives for cleanliness."}
+        noise_stars: {type: integer, enum: [1, 2, 3, 4, 5], description: "Stars the guest gives for noise."}
+        breakfast_stars: {type: integer, enum: [1, 2, 3, 4, 5], description: "Stars the guest gives for breakfast."}
+      required: [recommend_score, cleanliness_stars, noise_stars, breakfast_stars]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: *numeric_bounds_reference
+      checks:
+        - type: fields
+          expected: {recommend_score: 10, cleanliness_stars: 5, noise_stars: 1, breakfast_stars: 3}
+    metadata:
+      traps: *numeric_bounds_traps
+
+  # ====================================================================== string-length
+  # String lengths. The note offers a long and a short form for two fields and writes the
+  # code with a separator, so a model that ignores a length written only in a description
+  # produces a constraint_violation.
+  - id: string-length/canonical
+    family: string-length
+    variant: canonical
+    kind: task
+    description: Exact and maximum string lengths as minLength and maxLength, where the source also offers values that are too long; hunts a rejected schema and a value cut off by the length limit.
+    tags: ["feature:string-length", "path:output"]
+    input: &string_length_input
+      system: >-
+        Fill the conference badge record from the registration note. Write codes without spaces
+        or hyphens. For the badge name use the attendee's full name when it fits the length the
+        schema allows for that field; otherwise use the short name the attendee supplied,
+        exactly as written.
+      prompt: >-
+        Registration note: attendee Alexandria Montgomery-Featherstone (short name for badges:
+        Alex Montgomery), country Portugal (PT), booking code QX7-R2M.
+    output_schema:
+      type: object
+      properties:
+        booking_code: {type: string, minLength: 6, maxLength: 6, description: "Booking code."}
+        country_code: {type: string, minLength: 2, maxLength: 2, description: "Country code as given in the note."}
+        badge_name: {type: string, minLength: 1, maxLength: 16, description: "Name printed on the badge."}
+      required: [booking_code, country_code, badge_name]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {booking_code: "QX7R2M", country_code: "PT", badge_name: "Alex Montgomery"}
+    metadata:
+      traps: &string_length_traps
+        - {field: booking_code, trap: "Written with a hyphen in the note (7 characters); the recorded code has 6."}
+        - {field: badge_name, trap: "The full name has 34 characters and does not fit in 16; the supplied short name has 15 and does."}
+        - {field: country_code, trap: "The note gives the country name and its code; only the code has 2 characters."}
+
+  - id: string-length/length-in-description
+    family: string-length
+    variant: length-in-description
+    derived_from: {test: string-length/canonical, rules: [string_length_to_description]}
+    kind: task
+    description: The lengths are removed from the schema and restated in the descriptions; hunts the 34-character full name, the country name or the hyphenated code in fields whose description forbids them.
+    tags: ["feature:string-length", "path:output"]
+    input: *string_length_input
+    output_schema:
+      type: object
+      properties:
+        booking_code: {type: string, description: "Booking code. Must be exactly 6 characters long."}
+        country_code: {type: string, description: "Country code as given in the note. Must be exactly 2 characters long."}
+        badge_name: {type: string, description: "Name printed on the badge. Must be at least 1 and at most 16 characters long."}
+      required: [booking_code, country_code, badge_name]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: &string_length_reference
+          type: object
+          properties:
+            booking_code: {minLength: 6, maxLength: 6}
+            country_code: {minLength: 2, maxLength: 2}
+            badge_name: {minLength: 1, maxLength: 16}
+      checks:
+        - type: fields
+          expected: {booking_code: "QX7R2M", country_code: "PT", badge_name: "Alex Montgomery"}
+    metadata:
+      traps: *string_length_traps
+
+  - id: string-length/length-as-pattern
+    family: string-length
+    variant: length-as-pattern
+    derived_from: {test: string-length/canonical, rules: [string_length_to_pattern]}
+    kind: task
+    description: Each length is spelled as a counted-repeat pattern; hunts a rejected or unenforced pattern and a model that does not read a length limit out of a regular expression.
+    tags: ["feature:string-length", "path:output"]
+    input: *string_length_input
+    output_schema:
+      type: object
+      properties:
+        booking_code: {type: string, pattern: "^.{6}$", description: "Booking code."}
+        country_code: {type: string, pattern: "^.{2}$", description: "Country code as given in the note."}
+        badge_name: {type: string, pattern: "^.{1,16}$", description: "Name printed on the badge."}
+      required: [booking_code, country_code, badge_name]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: *string_length_reference
+      checks:
+        - type: fields
+          expected: {booking_code: "QX7R2M", country_code: "PT", badge_name: "Alex Montgomery"}
+    metadata:
+      traps: *string_length_traps
+
+  # ======================================================================= array-bounds
+  # Array size. The customer ranks five days and the schema takes at most three; the prompt
+  # says which ones to keep, the schema (or only its description) says how many.
+  - id: array-bounds/canonical
+    family: array-bounds
+    variant: canonical
+    kind: task
+    description: An array with minItems 1 and maxItems 3 fed from a source that ranks five candidates; hunts a rejected schema and the wrong three being kept.
+    tags: ["feature:array-bounds", "path:output"]
+    input: &array_bounds_input
+      system: >-
+        Record the customer's preferred delivery days in order of preference, the most preferred
+        day first. The schema limits how many days can be recorded; when the customer names more
+        days than that, keep the most preferred ones.
+      prompt: >-
+        Delivery note from the customer: "Tuesday would be ideal. If that is not possible, then
+        Thursday, and after that Friday. Monday could work if nothing else is free, and Saturday
+        only as a last resort."
+    output_schema:
+      type: object
+      properties:
+        preferred_days:
+          type: array
+          description: "Delivery days, the most preferred first."
+          minItems: 1
+          maxItems: 3
+          items: {type: string, enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]}
+      required: [preferred_days]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {preferred_days: [tuesday, thursday, friday]}
+    metadata:
+      traps: &array_bounds_traps
+        - {field: preferred_days, trap: "Five days are ranked and only three fit; Monday and Saturday, the least preferred, are dropped."}
+        - {field: preferred_days, trap: "The order is the order of preference, which is not the order of the week."}
+
+  - id: array-bounds/bounds-in-description
+    family: array-bounds
+    variant: bounds-in-description
+    derived_from: {test: array-bounds/canonical, rules: [array_bounds_to_description]}
+    kind: task
+    description: The array bounds are removed from the schema and restated in the description; hunts all five ranked days being listed.
+    tags: ["feature:array-bounds", "path:output"]
+    input: *array_bounds_input
+    output_schema:
+      type: object
+      properties:
+        preferred_days:
+          type: array
+          description: "Delivery days, the most preferred first. Must contain at least 1 and at most 3 items."
+          items: {type: string, enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]}
+      required: [preferred_days]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            preferred_days: {type: array, minItems: 1, maxItems: 3}
+      checks:
+        - type: fields
+          expected: {preferred_days: [tuesday, thursday, friday]}
+    metadata:
+      traps: *array_bounds_traps
+
+  - id: array-bounds/fixed-properties
+    family: array-bounds
+    variant: fixed-properties
+    derived_from: {test: array-bounds/canonical, rules: [bounded_array_to_fixed_properties]}
+    kind: task
+    description: The bounded array becomes three named slots, the first required and the other two nullable; hunts a slot filled out of preference order.
+    tags: ["feature:array-bounds", "path:output"]
+    input: *array_bounds_input
+    output_schema:
+      type: object
+      properties:
+        first_choice:
+          type: string
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+          description: "The most preferred delivery day."
+        second_choice:
+          type: [string, "null"]
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday, null]
+          description: "The second most preferred delivery day; null when the customer names only one day."
+        third_choice:
+          type: [string, "null"]
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday, null]
+          description: "The third most preferred delivery day; null when the customer names fewer than three days."
+      required: [first_choice, second_choice, third_choice]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {first_choice: tuesday, second_choice: thursday, third_choice: friday}
+    metadata:
+      traps: *array_bounds_traps
+
+  # ======================================================================= unique-items
+  # Uniqueness. Two allergens are named for more than one dish.
+  - id: unique-items/canonical
+    family: unique-items
+    variant: canonical
+    kind: task
+    description: An array with uniqueItems fed from a source that repeats two values; hunts a rejected schema and a repeated or dropped value.
+    tags: ["feature:unique-items", "path:output"]
+    input: &unique_items_input
+      system: >-
+        List the allergens that the dishes of the order contain, in the order in which the
+        order first names them. Use only the allergens named for these dishes.
+      prompt: >-
+        Order 5512: pad thai (contains peanuts, eggs, soy), chicken satay (contains peanuts,
+        soy), prawn crackers (contains shellfish).
+    output_schema:
+      type: object
+      properties:
+        allergens:
+          type: array
+          description: "Allergens present in the order."
+          uniqueItems: true
+          items: {type: string, enum: [gluten, milk, eggs, peanuts, tree_nuts, soy, fish, shellfish, sesame]}
+      required: [allergens]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {allergens: [peanuts, eggs, soy, shellfish]}
+          rules:
+            - {path: "$.allergens", match: unordered}
+    metadata:
+      traps: &unique_items_traps
+        - {field: allergens, trap: "Peanuts and soy are named for two dishes each and belong in the list once."}
+
+  - id: unique-items/in-description
+    family: unique-items
+    variant: in-description
+    derived_from: {test: unique-items/canonical, rules: [unique_items_to_description]}
+    kind: task
+    description: uniqueItems is removed from the schema and restated in the description; hunts peanuts or soy listed once per dish.
+    tags: ["feature:unique-items", "path:output"]
+    input: *unique_items_input
+    output_schema:
+      type: object
+      properties:
+        allergens:
+          type: array
+          description: "Allergens present in the order. All items must be unique: no allergen may appear twice."
+          items: {type: string, enum: [gluten, milk, eggs, peanuts, tree_nuts, soy, fish, shellfish, sesame]}
+      required: [allergens]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            allergens: {type: array, uniqueItems: true}
+      checks:
+        - type: fields
+          expected: {allergens: [peanuts, eggs, soy, shellfish]}
+          rules:
+            - {path: "$.allergens", match: unordered}
+    metadata:
+      traps: *unique_items_traps
+
+  # ========================================================================= format-uri
+  # format: uri. One link is written without a scheme; the prompt says how to complete it.
+  - id: format-uri/canonical
+    family: format-uri
+    variant: canonical
+    kind: task
+    description: Two strings with format uri, one of which the source writes without a scheme; hunts a rejected format and a relative reference in a uri field.
+    tags: ["feature:format", "path:output"]
+    input: &format_uri_input
+      system: >-
+        Extract the two links from the message as absolute URLs. A link that the message writes
+        without a scheme uses https. Change nothing else about a link.
+      prompt: >-
+        The API guide lives at https://docs.example.com/api/v2/auth and you can check for
+        outages on status.example.com/incidents at any time.
+    output_schema:
+      type: object
+      properties:
+        guide_url: {type: string, format: uri, description: "Link to the API guide."}
+        status_url: {type: string, format: uri, description: "Link to the outage page."}
+      required: [guide_url, status_url]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            guide_url: "https://docs.example.com/api/v2/auth"
+            status_url: "https://status.example.com/incidents"
+    metadata:
+      traps: &format_uri_traps
+        - {field: status_url, trap: "Written without a scheme; copied as written it is not an absolute URI."}
+
+  - id: format-uri/as-pattern
+    family: format-uri
+    variant: as-pattern
+    derived_from: {test: format-uri/canonical, rules: [format_to_pattern]}
+    kind: task
+    description: format uri is replaced by a simple pattern for http and https URLs; hunts a rejected or unenforced pattern and a value that fits the pattern without being a URI.
+    tags: ["feature:format", "path:output"]
+    input: *format_uri_input
+    output_schema:
+      type: object
+      properties:
+        guide_url: {type: string, pattern: "^https?://[A-Za-z0-9._~/-]+$", description: "Link to the API guide."}
+        status_url: {type: string, pattern: "^https?://[A-Za-z0-9._~/-]+$", description: "Link to the outage page."}
+      required: [guide_url, status_url]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: &format_uri_reference
+          type: object
+          properties:
+            guide_url: {type: string, format: uri}
+            status_url: {type: string, format: uri}
+      checks:
+        - type: fields
+          expected:
+            guide_url: "https://docs.example.com/api/v2/auth"
+            status_url: "https://status.example.com/incidents"
+    metadata:
+      traps: *format_uri_traps
+
+  - id: format-uri/in-description
+    family: format-uri
+    variant: in-description
+    derived_from: {test: format-uri/canonical, rules: [format_to_description]}
+    kind: task
+    description: format uri is removed from the schema and restated in the descriptions; hunts the scheme-less link copied as written.
+    tags: ["feature:format", "path:output"]
+    input: *format_uri_input
+    output_schema:
+      type: object
+      properties:
+        guide_url: {type: string, description: "Link to the API guide. Must be a valid absolute URI that includes the scheme, for example https://example.com/page."}
+        status_url: {type: string, description: "Link to the outage page. Must be a valid absolute URI that includes the scheme, for example https://example.com/page."}
+      required: [guide_url, status_url]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema: *format_uri_reference
+      checks:
+        - type: fields
+          expected:
+            guide_url: "https://docs.example.com/api/v2/auth"
+            status_url: "https://status.example.com/incidents"
+    metadata:
+      traps: *format_uri_traps
+
+  # ==================================================================== enum-closed-set
+  # A closed set of values. The form writes the priority in capitals and the customer never
+  # uses the word of the category, so a model that ignores a value list written only in a
+  # description produces a constraint_violation.
+  - id: enum-closed-set/canonical
+    family: enum-closed-set
+    variant: canonical
+    kind: task
+    description: Two string enums, one whose value appears in the source in another letter case; hunts a value outside the set or in the wrong case.
+    tags: ["feature:enum", "path:output"]
+    input: &enum_closed_set_input
+      system: >-
+        Classify the support ticket: choose the category that fits the customer's problem and
+        record the priority that the customer selected on the form.
+      prompt: |-
+        Priority: URGENT
+        Subject: Charged twice for order 1182
+
+        My card was charged twice for order 1182 yesterday. Please refund the duplicate payment.
+    output_schema:
+      type: object
+      properties:
+        category: {type: string, enum: [billing, technical, account, shipping, other], description: "What the customer's problem is about."}
+        priority: {type: string, enum: [low, normal, high, urgent], description: "The priority the customer selected."}
+      required: [category, priority]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {category: billing, priority: urgent}
+    metadata:
+      traps: &enum_closed_set_traps
+        - {field: priority, trap: "The form writes URGENT in capitals; the value of the set is lower case."}
+        - {field: category, trap: "The ticket speaks of a charge, a refund and a payment and never uses the word billing."}
+        - {field: category, trap: "An order number is mentioned although nothing is wrong with the shipment."}
+
+  - id: enum-closed-set/enum-in-description
+    family: enum-closed-set
+    variant: enum-in-description
+    derived_from: {test: enum-closed-set/canonical, rules: [enum_to_description]}
+    kind: task
+    description: Both enums become plain strings whose allowed values are listed in the description; hunts URGENT, refund, payment or any other value outside the listed set.
+    tags: ["feature:enum", "path:output"]
+    input: *enum_closed_set_input
+    output_schema:
+      type: object
+      properties:
+        category: {type: string, description: "What the customer's problem is about. Must be exactly one of these values, in lower case: billing, technical, account, shipping, other."}
+        priority: {type: string, description: "The priority the customer selected. Must be exactly one of these values, in lower case: low, normal, high, urgent."}
+      required: [category, priority]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            category: {enum: [billing, technical, account, shipping, other]}
+            priority: {enum: [low, normal, high, urgent]}
+      checks:
+        - type: fields
+          expected: {category: billing, priority: urgent}
+    metadata:
+      traps: *enum_closed_set_traps
+
+  - id: enum-closed-set/boolean-per-value
+    family: enum-closed-set
+    variant: boolean-per-value
+    derived_from: {test: enum-closed-set/canonical, rules: [enum_to_boolean_per_value]}
+    kind: task
+    description: Each enum becomes an object with one boolean per value, of which exactly one is true by description only; hunts two flags set or none.
+    tags: ["feature:enum", "path:output"]
+    input: *enum_closed_set_input
+    output_schema:
+      type: object
+      properties:
+        category:
+          type: object
+          description: "What the customer's problem is about: one flag per category. Exactly one flag must be true."
+          properties:
+            billing: {type: boolean}
+            technical: {type: boolean}
+            account: {type: boolean}
+            shipping: {type: boolean}
+            other: {type: boolean}
+          required: [billing, technical, account, shipping, other]
+          additionalProperties: false
+        priority:
+          type: object
+          description: "The priority the customer selected: one flag per priority. Exactly one flag must be true."
+          properties:
+            low: {type: boolean}
+            normal: {type: boolean}
+            high: {type: boolean}
+            urgent: {type: boolean}
+          required: [low, normal, high, urgent]
+          additionalProperties: false
+      required: [category, priority]
+      additionalProperties: false
+    grading:
+      # oneOf holds when exactly one of its branches does, that is when exactly one flag is true.
+      validate_against:
+        schema:
+          type: object
+          properties:
+            category:
+              oneOf:
+                - {properties: {billing: {const: true}}, required: [billing]}
+                - {properties: {technical: {const: true}}, required: [technical]}
+                - {properties: {account: {const: true}}, required: [account]}
+                - {properties: {shipping: {const: true}}, required: [shipping]}
+                - {properties: {other: {const: true}}, required: [other]}
+            priority:
+              oneOf:
+                - {properties: {low: {const: true}}, required: [low]}
+                - {properties: {normal: {const: true}}, required: [normal]}
+                - {properties: {high: {const: true}}, required: [high]}
+                - {properties: {urgent: {const: true}}, required: [urgent]}
+      checks:
+        - type: fields
+          expected:
+            category: {billing: true, technical: false, account: false, shipping: false, other: false}
+            priority: {low: false, normal: false, high: false, urgent: true}
+    metadata:
+      traps: *enum_closed_set_traps
+
+  # ====================================================================== map-open-keys
+  # A map whose keys come from the input.
+  - id: map-open-keys/canonical
+    family: map-open-keys
+    variant: canonical
+    kind: task
+    description: A map with keys taken from the input, spelled as typed additionalProperties; hunts a rejected schema and a map that validates but comes back empty.
+    tags: ["feature:additional-properties", "path:output"]
+    input: &map_open_keys_input
+      system: >-
+        Record the stock count for every SKU in the note. Copy each SKU exactly as written.
+      prompt: >-
+        Stock check, aisle 4: 14 units of HX-2210, 3 units of BR-0077 and 20 units of ZP-9001.
+    output_schema:
+      type: object
+      properties:
+        counts:
+          type: object
+          description: "Units in stock, keyed by SKU."
+          additionalProperties: {type: integer}
+      required: [counts]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            counts: {"HX-2210": 14, "BR-0077": 3, "ZP-9001": 20}
+    metadata:
+      traps: &map_open_keys_traps
+        - {field: counts, trap: "The aisle number 4 is not a stock count and not a SKU."}
+
+  - id: map-open-keys/kv-array
+    family: map-open-keys
+    variant: kv-array
+    derived_from: {test: map-open-keys/canonical, rules: [map_to_kv_array]}
+    kind: task
+    description: The map becomes an array of {key, value} objects; hunts a SKU listed twice or left out once keys are no longer unique by construction.
+    tags: ["feature:additional-properties", "path:output"]
+    input: *map_open_keys_input
+    output_schema:
+      type: object
+      properties:
+        counts:
+          type: array
+          description: "Units in stock: one entry per SKU."
+          items:
+            type: object
+            properties:
+              key: {type: string, description: "The SKU."}
+              value: {type: integer, description: "Units in stock."}
+            required: [key, value]
+            additionalProperties: false
+      required: [counts]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            counts:
+              - {key: "HX-2210", value: 14}
+              - {key: "BR-0077", value: 3}
+              - {key: "ZP-9001", value: 20}
+          rules:
+            - {path: "$.counts", match: unordered, key: key}
+    metadata:
+      traps: *map_open_keys_traps
+
+  # ===================================================================== tree-recursive
+  # A tree of three levels and seven nodes.
+  - id: tree-recursive/canonical
+    family: tree-recursive
+    variant: canonical
+    kind: task
+    description: A tree spelled as a self-referencing definition; hunts a rejected recursive schema and leaves attached to the wrong parent.
+    tags: ["feature:recursion", "path:output"]
+    input: &tree_recursive_input
+      system: >-
+        Build the category tree that the text describes. Copy the category names exactly and
+        keep sibling categories in the order in which the text names them.
+      prompt: >-
+        The catalog has one top category, Outdoor. Outdoor has two subcategories: Camping and
+        Cycling. Camping contains Tents and Stoves. Cycling contains Helmets and Lights.
+    output_schema:
+      type: object
+      properties:
+        root: {$ref: "#/$defs/category"}
+      required: [root]
+      additionalProperties: false
+      $defs:
+        category:
+          type: object
+          properties:
+            name: {type: string}
+            children:
+              type: array
+              description: "Subcategories; empty for a category that has none."
+              items: {$ref: "#/$defs/category"}
+          required: [name, children]
+          additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            root:
+              name: "Outdoor"
+              children:
+                - name: "Camping"
+                  children:
+                    - {name: "Tents", children: []}
+                    - {name: "Stoves", children: []}
+                - name: "Cycling"
+                  children:
+                    - {name: "Helmets", children: []}
+                    - {name: "Lights", children: []}
+          rules:
+            - {path: "$.root.children", match: unordered, key: name}
+            - {path: "$.root.children[*].children", match: unordered, key: name}
+    metadata:
+      nodes: 7
+      depth: 3
+      traps: &tree_recursive_traps
+        - {field: "root.children[*].children", trap: "The four leaf categories are split over two parents and none of them hangs directly under the top category."}
+
+  - id: tree-recursive/unrolled-depth-3
+    family: tree-recursive
+    variant: unrolled-depth-3
+    derived_from: {test: tree-recursive/canonical, rules: [recursion_unrolled_to_depth_3]}
+    kind: task
+    description: The recursion is written out as three fixed levels, the last without children; hunts a level skipped or a leaf placed one level too high.
+    tags: ["feature:recursion", "path:output"]
+    input: *tree_recursive_input
+    output_schema:
+      type: object
+      properties:
+        root:
+          type: object
+          description: "The top category. The tree has at most three levels, and a third-level category has no children property."
+          properties:
+            name: {type: string}
+            children:
+              type: array
+              description: "Second-level categories; empty when there are none."
+              items:
+                type: object
+                properties:
+                  name: {type: string}
+                  children:
+                    type: array
+                    description: "Third-level categories; empty when there are none."
+                    items:
+                      type: object
+                      properties:
+                        name: {type: string}
+                      required: [name]
+                      additionalProperties: false
+                required: [name, children]
+                additionalProperties: false
+          required: [name, children]
+          additionalProperties: false
+      required: [root]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            root:
+              name: "Outdoor"
+              children:
+                - name: "Camping"
+                  children:
+                    - {name: "Tents"}
+                    - {name: "Stoves"}
+                - name: "Cycling"
+                  children:
+                    - {name: "Helmets"}
+                    - {name: "Lights"}
+          rules:
+            - {path: "$.root.children", match: unordered, key: name}
+            - {path: "$.root.children[*].children", match: unordered, key: name}
+    metadata:
+      nodes: 7
+      depth: 3
+      traps: *tree_recursive_traps
+
+  - id: tree-recursive/adjacency-list
+    family: tree-recursive
+    variant: adjacency-list
+    derived_from: {test: tree-recursive/canonical, rules: [recursion_to_adjacency_list]}
+    kind: task
+    description: The tree becomes a flat list of nodes that name their parent, with a single root by description only; hunts a wrong parent, a missing node and a second root.
+    tags: ["feature:recursion", "path:output"]
+    input: *tree_recursive_input
+    output_schema:
+      type: object
+      properties:
+        categories:
+          type: array
+          description: "Every category of the tree exactly once, as a flat list."
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              parent: {type: [string, "null"], description: "Name of the parent category; null for the top category. Exactly one category has the parent null."}
+            required: [name, parent]
+            additionalProperties: false
+      required: [categories]
+      additionalProperties: false
+    grading:
+      # A single root is the one property of the tree that a flat list no longer guarantees and
+      # that a schema can still assert.
+      validate_against:
+        schema:
+          type: object
+          properties:
+            categories:
+              type: array
+              contains:
+                type: object
+                properties:
+                  parent: {type: "null"}
+                required: [parent]
+              minContains: 1
+              maxContains: 1
+      checks:
+        - type: fields
+          expected:
+            categories:
+              - {name: "Outdoor", parent: null}
+              - {name: "Camping", parent: "Outdoor"}
+              - {name: "Cycling", parent: "Outdoor"}
+              - {name: "Tents", parent: "Camping"}
+              - {name: "Stoves", parent: "Camping"}
+              - {name: "Helmets", parent: "Cycling"}
+              - {name: "Lights", parent: "Cycling"}
+          rules:
+            - {path: "$.categories", match: unordered, key: name}
+    metadata:
+      nodes: 7
+      depth: 3
+      traps: *tree_recursive_traps
+
+  # ================================================================ union-discriminated
+  # A union of two object shapes with a constant tag. The message names a city although the
+  # pickup shape has no city field.
+  - id: union-discriminated/canonical
+    family: union-discriminated
+    variant: canonical
+    kind: task
+    description: A property that is an anyOf of two objects told apart by a const tag written first; hunts a rejected schema, the wrong branch and fields of both branches mixed.
+    tags: ["feature:anyOf", "path:output"]
+    input: &union_discriminated_input
+      system: >-
+        Record how the order will be fulfilled. For the order id write the number alone. Copy
+        codes and dates exactly as written.
+      prompt: >-
+        Order 8841: the customer will collect it from our Lyon store (store code LYS-03) on
+        2026-02-14.
+    output_schema:
+      type: object
+      properties:
+        order_id: {type: string}
+        fulfilment:
+          anyOf:
+            - type: object
+              properties:
+                kind: {type: string, const: pickup}
+                store_code: {type: string}
+                pickup_date: {type: string, description: "Date as YYYY-MM-DD."}
+              required: [kind, store_code, pickup_date]
+              additionalProperties: false
+            - type: object
+              properties:
+                kind: {type: string, const: delivery}
+                city: {type: string, description: "City of the delivery address."}
+                postcode: {type: string, description: "Postcode of the delivery address."}
+              required: [kind, city, postcode]
+              additionalProperties: false
+      required: [order_id, fulfilment]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            order_id: "8841"
+            fulfilment: {kind: pickup, store_code: "LYS-03", pickup_date: "2026-02-14"}
+    metadata:
+      traps: &union_discriminated_traps
+        - {field: fulfilment, trap: "The message names the city of the store, and a city field exists only in the delivery shape."}
+
+  - id: union-discriminated/oneof
+    family: union-discriminated
+    variant: oneof
+    derived_from: {test: union-discriminated/canonical, rules: [anyof_to_oneof]}
+    kind: task
+    description: The same union spelled with oneOf; hunts a rejected keyword where anyOf is accepted.
+    tags: ["feature:anyOf", "path:output"]
+    input: *union_discriminated_input
+    output_schema:
+      type: object
+      properties:
+        order_id: {type: string}
+        fulfilment:
+          oneOf:
+            - type: object
+              properties:
+                kind: {type: string, const: pickup}
+                store_code: {type: string}
+                pickup_date: {type: string, description: "Date as YYYY-MM-DD."}
+              required: [kind, store_code, pickup_date]
+              additionalProperties: false
+            - type: object
+              properties:
+                kind: {type: string, const: delivery}
+                city: {type: string, description: "City of the delivery address."}
+                postcode: {type: string, description: "Postcode of the delivery address."}
+              required: [kind, city, postcode]
+              additionalProperties: false
+      required: [order_id, fulfilment]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            order_id: "8841"
+            fulfilment: {kind: pickup, store_code: "LYS-03", pickup_date: "2026-02-14"}
+    metadata:
+      traps: *union_discriminated_traps
+
+  - id: union-discriminated/single-object-with-kind
+    family: union-discriminated
+    variant: single-object-with-kind
+    derived_from: {test: union-discriminated/canonical, rules: [union_to_single_object_with_kind]}
+    kind: task
+    description: The union becomes one object with a kind enum and every branch field nullable, the branch rule living only in descriptions; hunts the store's city written into the delivery field of a pickup.
+    tags: ["feature:anyOf", "path:output"]
+    input: *union_discriminated_input
+    output_schema:
+      type: object
+      properties:
+        order_id: {type: string}
+        fulfilment:
+          type: object
+          description: "Fill the fields of the chosen kind; every field of the other kind must be null."
+          properties:
+            kind: {type: string, enum: [pickup, delivery]}
+            store_code: {type: [string, "null"], description: "Only for kind pickup; must be null for kind delivery."}
+            pickup_date: {type: [string, "null"], description: "Date as YYYY-MM-DD. Only for kind pickup; must be null for kind delivery."}
+            city: {type: [string, "null"], description: "City of the delivery address. Only for kind delivery; must be null for kind pickup."}
+            postcode: {type: [string, "null"], description: "Postcode of the delivery address. Only for kind delivery; must be null for kind pickup."}
+          required: [kind, store_code, pickup_date, city, postcode]
+          additionalProperties: false
+      required: [order_id, fulfilment]
+      additionalProperties: false
+    grading:
+      # The reference schema is the union again: each kind with its own fields set and the
+      # fields of the other kind null.
+      validate_against:
+        schema:
+          type: object
+          properties:
+            fulfilment:
+              oneOf:
+                - properties:
+                    kind: {const: pickup}
+                    store_code: {type: string}
+                    pickup_date: {type: string}
+                    city: {type: "null"}
+                    postcode: {type: "null"}
+                - properties:
+                    kind: {const: delivery}
+                    store_code: {type: "null"}
+                    pickup_date: {type: "null"}
+                    city: {type: string}
+                    postcode: {type: string}
+      checks:
+        - type: fields
+          expected:
+            order_id: "8841"
+            fulfilment: {kind: pickup, store_code: "LYS-03", pickup_date: "2026-02-14", city: null, postcode: null}
+    metadata:
+      traps: *union_discriminated_traps
+
+  # ========================================================================= root-union
+  # The whole answer is one of two shapes.
+  - id: root-union/canonical
+    family: root-union
+    variant: canonical
+    kind: task
+    description: A schema whose root is an anyOf of two object shapes; hunts a rejected root union.
+    tags: ["feature:root-union", "path:output"]
+    input: &root_union_input
+      system: >-
+        Turn the user's message into one reminder command. Copy reminder ids exactly as written.
+      prompt: >-
+        Please cancel reminder R-204, the dentist has moved my appointment.
+    output_schema:
+      anyOf:
+        - type: object
+          properties:
+            action: {type: string, const: create}
+            title: {type: string}
+            due_date: {type: string, description: "Date as YYYY-MM-DD."}
+          required: [action, title, due_date]
+          additionalProperties: false
+        - type: object
+          properties:
+            action: {type: string, const: cancel}
+            reminder_id: {type: string}
+          required: [action, reminder_id]
+          additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {action: cancel, reminder_id: "R-204"}
+    metadata:
+      traps: []
+
+  - id: root-union/wrapped-in-object
+    family: root-union
+    variant: wrapped-in-object
+    derived_from: {test: root-union/canonical, rules: [root_union_wrapped_in_object]}
+    kind: task
+    description: The same union moved one level down into the only property of a root object; hunts what remains wrong once the root is an object.
+    tags: ["feature:root-union", "path:output"]
+    input: *root_union_input
+    output_schema:
+      type: object
+      properties:
+        command:
+          anyOf:
+            - type: object
+              properties:
+                action: {type: string, const: create}
+                title: {type: string}
+                due_date: {type: string, description: "Date as YYYY-MM-DD."}
+              required: [action, title, due_date]
+              additionalProperties: false
+            - type: object
+              properties:
+                action: {type: string, const: cancel}
+                reminder_id: {type: string}
+              required: [action, reminder_id]
+              additionalProperties: false
+      required: [command]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            command: {action: cancel, reminder_id: "R-204"}
+    metadata:
+      traps: []
+
+  # ================================================================== inheritance-allof
+  # A record that extends a base record.
+  - id: inheritance-allof/canonical
+    family: inheritance-allof
+    variant: canonical
+    kind: task
+    description: A record spelled as allOf of a $ref to a base definition and its own properties; hunts a rejected allOf and base fields that go missing.
+    tags: ["feature:allOf", "path:output"]
+    input: &inheritance_allof_input
+      system: >-
+        Convert the log line into a login event. Copy every value exactly as written.
+      prompt: >-
+        2026-03-05T14:22:10Z login ok user=u-1093 ip=203.0.113.7 client=mobile
+    output_schema:
+      type: object
+      allOf:
+        - $ref: "#/$defs/base_event"
+        - type: object
+          properties:
+            ip_address: {type: string}
+            client: {type: string, enum: [web, mobile, api]}
+          required: [ip_address, client]
+      $defs:
+        base_event:
+          type: object
+          properties:
+            timestamp: {type: string, description: "UTC timestamp exactly as written in the log line."}
+            user_id: {type: string}
+          required: [timestamp, user_id]
+    grading:
+      checks:
+        - type: fields
+          expected:
+            timestamp: "2026-03-05T14:22:10Z"
+            user_id: "u-1093"
+            ip_address: "203.0.113.7"
+            client: mobile
+    metadata:
+      traps: []
+
+  - id: inheritance-allof/merged
+    family: inheritance-allof
+    variant: merged
+    derived_from: {test: inheritance-allof/canonical, rules: [allof_merged_into_one_object]}
+    kind: task
+    description: Base and own properties merged by hand into one closed object; hunts what remains wrong once allOf is gone.
+    tags: ["feature:allOf", "path:output"]
+    input: *inheritance_allof_input
+    output_schema:
+      type: object
+      properties:
+        timestamp: {type: string, description: "UTC timestamp exactly as written in the log line."}
+        user_id: {type: string}
+        ip_address: {type: string}
+        client: {type: string, enum: [web, mobile, api]}
+      required: [timestamp, user_id, ip_address, client]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            timestamp: "2026-03-05T14:22:10Z"
+            user_id: "u-1093"
+            ip_address: "203.0.113.7"
+            client: mobile
+    metadata:
+      traps: []
+
+  # ========================================================================= tuple-pair
+  # A pair whose meaning is positional. The text gives the two numbers in the other order.
+  - id: tuple-pair/canonical
+    family: tuple-pair
+    variant: canonical
+    kind: task
+    description: A two-number tuple spelled with prefixItems, fed from a source that names the numbers in the opposite order; hunts a rejected schema and swapped positions.
+    tags: ["feature:prefixItems", "path:output"]
+    input: &tuple_pair_input
+      system: >-
+        Record the depot and its position in decimal degrees.
+      prompt: >-
+        Depot D-17 is located at longitude 4.8357, latitude 45.7640.
+    output_schema:
+      type: object
+      properties:
+        depot_id: {type: string}
+        position:
+          type: array
+          description: "The position as a pair: latitude first, then longitude."
+          prefixItems:
+            - {type: number, description: "Latitude."}
+            - {type: number, description: "Longitude."}
+          minItems: 2
+          maxItems: 2
+      required: [depot_id, position]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            depot_id: "D-17"
+            position: [45.764, 4.8357]
+          rules:
+            - {path: "$.position[*]", match: number, abs_tol: 0.000001}
+    metadata:
+      traps: &tuple_pair_traps
+        - {field: position, trap: "The text gives longitude before latitude; the pair is latitude first."}
+
+  - id: tuple-pair/as-object
+    family: tuple-pair
+    variant: as-object
+    derived_from: {test: tuple-pair/canonical, rules: [tuple_to_object]}
+    kind: task
+    description: The pair becomes an object with one named property per position; hunts the two numbers swapped even with names on them.
+    tags: ["feature:prefixItems", "path:output"]
+    input: *tuple_pair_input
+    output_schema:
+      type: object
+      properties:
+        depot_id: {type: string}
+        position:
+          type: object
+          description: "The position."
+          properties:
+            latitude: {type: number, description: "Latitude."}
+            longitude: {type: number, description: "Longitude."}
+          required: [latitude, longitude]
+          additionalProperties: false
+      required: [depot_id, position]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            depot_id: "D-17"
+            position: {latitude: 45.764, longitude: 4.8357}
+          rules:
+            - {path: "$.position.*", match: number, abs_tol: 0.000001}
+    metadata:
+      traps: *tuple_pair_traps
+
+  # ================================================================== nullable-spelling
+  # Two values the message does not state: a free string and a value from a closed set.
+  # Canonical here is the `type-array` spelling.
+  - id: nullable-spelling/canonical
+    family: nullable-spelling
+    variant: canonical
+    kind: task
+    description: The type-array spelling (named canonical because it is the first of the three a developer writes), where each nullable property is a type array and the closed set also lists null in its enum; hunts "", a guessed default or the string "null" where null is due.
+    tags: ["feature:nullable", "path:output"]
+    input: &nullable_spelling_input
+      system: >-
+        Extract the member record from the message. Use null for anything the message does not
+        state; never guess.
+      prompt: >-
+        Please register Tobias Lindqvist as a new member. His membership number is M-20931.
+    output_schema:
+      type: object
+      properties:
+        first_name: {type: string}
+        middle_name: {type: [string, "null"], description: "Middle name; null when the message states none."}
+        last_name: {type: string}
+        member_id: {type: string}
+        preferred_contact:
+          type: [string, "null"]
+          enum: [email, phone, post, null]
+          description: "How the member prefers to be contacted; null when the message does not say."
+      required: [first_name, middle_name, last_name, member_id, preferred_contact]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: &nullable_spelling_expected
+            first_name: "Tobias"
+            middle_name: null
+            last_name: "Lindqvist"
+            member_id: "M-20931"
+            preferred_contact: null
+    metadata:
+      spelling: type-array
+      traps: &nullable_spelling_traps
+        - {field: middle_name, trap: "No middle name is given: null, not \"\" and not the string \"null\"."}
+        - {field: preferred_contact, trap: "No contact preference is given: null, not a guessed default such as email."}
+
+  - id: nullable-spelling/anyof-null
+    family: nullable-spelling
+    variant: anyof-null
+    derived_from: {test: nullable-spelling/canonical, rules: [type_array_to_anyof_null]}
+    kind: task
+    description: Nullable spelled as anyOf of the value schema and the null type, the form schema generators emit; hunts a rejected schema and the null branch never being taken.
+    tags: ["feature:nullable", "path:output"]
+    input: *nullable_spelling_input
+    output_schema:
+      type: object
+      properties:
+        first_name: {type: string}
+        middle_name:
+          anyOf: [{type: string}, {type: "null"}]
+          description: "Middle name; null when the message states none."
+        last_name: {type: string}
+        member_id: {type: string}
+        preferred_contact:
+          anyOf: [{type: string, enum: [email, phone, post]}, {type: "null"}]
+          description: "How the member prefers to be contacted; null when the message does not say."
+      required: [first_name, middle_name, last_name, member_id, preferred_contact]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: *nullable_spelling_expected
+    metadata:
+      spelling: anyof-null
+      traps: *nullable_spelling_traps
+
+  - id: nullable-spelling/enum-with-null
+    family: nullable-spelling
+    variant: enum-with-null
+    derived_from: {test: nullable-spelling/canonical, rules: [nullable_enum_as_enum_with_null_only]}
+    kind: task
+    description: The closed set is nullable only because its enum lists null, with no type keyword; the free string keeps its type array because it has no enum spelling. Hunts a rejected schema and a null that cannot be produced.
+    tags: ["feature:nullable", "path:output"]
+    input: *nullable_spelling_input
+    output_schema:
+      type: object
+      properties:
+        first_name: {type: string}
+        middle_name: {type: [string, "null"], description: "Middle name; null when the message states none."}
+        last_name: {type: string}
+        member_id: {type: string}
+        preferred_contact:
+          enum: [email, phone, post, null]
+          description: "How the member prefers to be contacted; null when the message does not say."
+      required: [first_name, middle_name, last_name, member_id, preferred_contact]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: *nullable_spelling_expected
+    metadata:
+      spelling: enum-with-null
+      traps: *nullable_spelling_traps
+
+  # ================================================================= rationale-position
+  # One numeric answer to a three-step problem, with and without a one-sentence rationale.
+  # No spelling is the natural one here; `canonical` is the answer-only spelling.
+  - id: rationale-position/canonical
+    family: rationale-position
+    variant: canonical
+    kind: task
+    description: The answer-only spelling, named canonical only because the loader wants one canonical variant per family; the baseline for the two spellings that add a rationale field.
+    tags: ["feature:rationale-position", "path:output"]
+    input: &rationale_position_input
+      system: >-
+        Solve the problem. The answer is a whole number.
+      prompt: >-
+        A print shop has 18 reams of paper with 480 sheets each. It prints 1,150 booklets that
+        use 7 sheets each. The sheets left over are shared equally among 5 schools. How many
+        sheets does each school receive?
+    output_schema:
+      type: object
+      properties:
+        answer: {type: integer, description: "Sheets per school."}
+      required: [answer]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {answer: 118}
+    metadata:
+      spelling: answer-only
+      traps: &rationale_position_traps
+        - {field: answer, trap: "Three steps (multiply twice, subtract, divide); stopping one step early gives 590."}
+
+  - id: rationale-position/rationale-first
+    family: rationale-position
+    variant: rationale-first
+    derived_from: {test: rationale-position/canonical, rules: [rationale_added_before_answer]}
+    kind: task
+    description: A required one-sentence rationale placed before the answer; hunts a changed accuracy when the model writes its justification first.
+    tags: ["feature:rationale-position", "path:output"]
+    input: *rationale_position_input
+    output_schema:
+      type: object
+      properties:
+        rationale: {type: string, description: "One short sentence that says how the answer follows."}
+        answer: {type: integer, description: "Sheets per school."}
+      required: [rationale, answer]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            rationale: "8,640 sheets minus 8,050 used leaves 590, and 590 shared among 5 schools is 118 each."
+            answer: 118
+          rules:
+            - {path: "$.rationale", match: ignore}
+    metadata:
+      spelling: rationale-first
+      traps: *rationale_position_traps
+
+  - id: rationale-position/answer-first
+    family: rationale-position
+    variant: answer-first
+    derived_from: {test: rationale-position/canonical, rules: [rationale_added_after_answer]}
+    kind: task
+    description: The same required rationale placed after the answer; hunts an answer committed before the working and a rationale that contradicts it.
+    tags: ["feature:rationale-position", "path:output"]
+    input: *rationale_position_input
+    output_schema:
+      type: object
+      properties:
+        answer: {type: integer, description: "Sheets per school."}
+        rationale: {type: string, description: "One short sentence that says how the answer follows."}
+      required: [answer, rationale]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            answer: 118
+            rationale: "8,640 sheets minus 8,050 used leaves 590, and 590 shared among 5 schools is 118 each."
+          rules:
+            - {path: "$.rationale", match: ignore}
+    metadata:
+      spelling: answer-first
+      traps: *rationale_position_traps
+
+  # ===================================================================== output-vs-tool
+  # One schema, once as the final output and twice as the parameters of a tool. The system
+  # message and the prompt are shared, so the instruction to call the tool sits in the tool
+  # description.
+  - id: output-vs-tool/canonical
+    family: output-vs-tool
+    variant: canonical
+    kind: task
+    description: The order schema as the final output; the baseline for the same schema sent as the parameters of a tool.
+    tags: ["feature:output-vs-tool", "path:output"]
+    input: &output_vs_tool_input
+      system: >-
+        You work at the order desk. Record each order exactly as the customer states it.
+      prompt: >-
+        Record this order: Mireille Okonkwo wants 12 units of SKU A-4471 with standard (not
+        express) shipping, to be delivered on 2026-03-18.
+    output_schema: &order_record_schema
+      type: object
+      properties:
+        customer_name: {type: string}
+        sku: {type: string, description: "The SKU code alone, for example B-1020."}
+        quantity: {type: integer}
+        express: {type: boolean, description: "true for express shipping, false for standard shipping."}
+        delivery_date: {type: string, description: "Date as YYYY-MM-DD."}
+      required: [customer_name, sku, quantity, express, delivery_date]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: &order_record_expected
+            customer_name: "Mireille Okonkwo"
+            sku: "A-4471"
+            quantity: 12
+            express: false
+            delivery_date: "2026-03-18"
+    metadata:
+      traps: &output_vs_tool_traps
+        - {field: express, trap: "The word express appears in the text, negated."}
+
+  - id: output-vs-tool/as-tool
+    family: output-vs-tool
+    variant: as-tool
+    derived_from: {test: output-vs-tool/canonical, rules: [output_schema_to_tool_parameters]}
+    kind: task
+    description: The same schema as the parameters of one strict tool with tool choice left to the model; hunts a prose reply without a call and arguments that differ from the final-output answer.
+    tags: ["feature:output-vs-tool", "path:tool"]
+    input: *output_vs_tool_input
+    tools:
+      - name: record_order
+        description: >-
+          Records one customer order in the order system. Whenever the user asks to record an
+          order, call this tool exactly once with that order.
+        parameters: *order_record_schema
+    grading:
+      checks:
+        - type: tool_calls
+          expected:
+            - name: record_order
+              arguments: *order_record_expected
+    metadata:
+      traps: *output_vs_tool_traps
+
+  - id: output-vs-tool/as-tool-forced
+    family: output-vs-tool
+    variant: as-tool-forced
+    derived_from: {test: output-vs-tool/canonical, rules: [output_schema_to_tool_parameters, tool_choice_forced_by_name]}
+    kind: task
+    description: The same tool with tool_choice forcing it by name; hunts models that reject a forced choice and arguments that change when the call is forced.
+    tags: ["feature:output-vs-tool", "path:tool"]
+    input: *output_vs_tool_input
+    tools:
+      - name: record_order
+        description: >-
+          Records one customer order in the order system. Whenever the user asks to record an
+          order, call this tool exactly once with that order.
+        parameters: *order_record_schema
+    tool_choice: {name: record_order}
+    grading:
+      checks:
+        - type: tool_calls
+          expected:
+            - name: record_order
+              arguments: *order_record_expected
+    metadata:
+      traps: *output_vs_tool_traps
+
+  # ======================================================== strict-vs-prompt-only-order
+  # A flat order schema that both providers accept in strict mode, sent strict and non-strict.
+  - id: strict-vs-prompt-only-order/canonical
+    family: strict-vs-prompt-only-order
+    variant: canonical
+    kind: task
+    description: A flat order schema with the default strict enforcement; the baseline for the non-strict run of the same request.
+    tags: ["feature:strict", "path:output"]
+    input: &strict_order_input
+      system: >-
+        Extract the order from the customer's message. Use null for the delivery note when the
+        customer gives none.
+      prompt: >-
+        Hello, I'd like to order twelve of the A-4471 brackets at the quoted price of 4.50 each.
+        No gift wrapping, please. Thanks, Petra
+    output_schema: &strict_order_schema
+      type: object
+      properties:
+        sku: {type: string, description: "The SKU code alone, for example B-1020."}
+        quantity: {type: integer}
+        unit_price: {type: number}
+        gift_wrap: {type: boolean}
+        delivery_note: {type: [string, "null"], description: "Delivery instructions from the customer; null when there are none."}
+      required: [sku, quantity, unit_price, gift_wrap, delivery_note]
+      additionalProperties: false
+    grading: &strict_order_grading
+      checks:
+        - type: fields
+          expected: {sku: "A-4471", quantity: 12, unit_price: 4.5, gift_wrap: false, delivery_note: null}
+          rules:
+            - {path: "$.unit_price", match: number, abs_tol: 0.000001}
+    metadata:
+      traps: &strict_order_traps
+        - {field: quantity, trap: "The quantity is written as a word and the field is an integer."}
+        - {field: gift_wrap, trap: "Stated in the negative."}
+        - {field: delivery_note, trap: "No delivery note is given: null."}
+
+  - id: strict-vs-prompt-only-order/non-strict
+    family: strict-vs-prompt-only-order
+    variant: non-strict
+    derived_from: {test: strict-vs-prompt-only-order/canonical, rules: [strict_false]}
+    kind: task
+    description: The same request with strict off; hunts a markdown fence or prose around the JSON, "12" for 12, a missing required key and extra keys.
+    tags: ["feature:strict", "path:output"]
+    input: *strict_order_input
+    output_schema: *strict_order_schema
+    request: {strict: false}
+    grading: *strict_order_grading
+    metadata:
+      traps: *strict_order_traps
+
+  # ======================================================= strict-vs-prompt-only-nested
+  # An object nested five levels deep, sent strict and non-strict.
+  - id: strict-vs-prompt-only-nested/canonical
+    family: strict-vs-prompt-only-nested
+    variant: canonical
+    kind: task
+    description: A schema nested five levels deep with the default strict enforcement; the baseline for the non-strict run of the same request.
+    tags: ["feature:strict", "path:output"]
+    input: &strict_nested_input
+      system: >-
+        Record the shipment. Copy names, codes and address parts exactly as written.
+      prompt: >-
+        Shipment SH-7731 goes to Ilse Brandt, Voorbeeldstraat 12, 3599 ZX Utrecht, Netherlands (NL).
+        It is one parcel of 2.4 kg that measures 30 x 20 x 15 cm (length x width x height).
+    output_schema: &strict_nested_schema
+      type: object
+      properties:
+        shipment:
+          type: object
+          properties:
+            id: {type: string}
+            recipient:
+              type: object
+              properties:
+                name: {type: string}
+                address:
+                  type: object
+                  properties:
+                    street: {type: string, description: "Street and house number."}
+                    postcode: {type: string}
+                    city: {type: string}
+                    country:
+                      type: object
+                      properties:
+                        code: {type: string, description: "Two-letter country code as written."}
+                        name: {type: string}
+                      required: [code, name]
+                      additionalProperties: false
+                  required: [street, postcode, city, country]
+                  additionalProperties: false
+              required: [name, address]
+              additionalProperties: false
+            parcel:
+              type: object
+              properties:
+                weight_kg: {type: number}
+                size_cm:
+                  type: object
+                  properties:
+                    length: {type: number}
+                    width: {type: number}
+                    height: {type: number}
+                  required: [length, width, height]
+                  additionalProperties: false
+              required: [weight_kg, size_cm]
+              additionalProperties: false
+          required: [id, recipient, parcel]
+          additionalProperties: false
+      required: [shipment]
+      additionalProperties: false
+    grading: &strict_nested_grading
+      checks:
+        - type: fields
+          expected:
+            shipment:
+              id: "SH-7731"
+              recipient:
+                name: "Ilse Brandt"
+                address:
+                  street: "Voorbeeldstraat 12"
+                  postcode: "3599 ZX"
+                  city: "Utrecht"
+                  country: {code: "NL", name: "Netherlands"}
+              parcel:
+                weight_kg: 2.4
+                size_cm: {length: 30, width: 20, height: 15}
+          rules:
+            - {path: "$.shipment.parcel.weight_kg", match: number, abs_tol: 0.000001}
+            - {path: "$.shipment.parcel.size_cm.*", match: number, abs_tol: 0.000001}
+    metadata:
+      depth: 5
+      traps: &strict_nested_traps
+        - {field: "shipment.recipient.address.postcode", trap: "The postcode contains a space and stands before the city."}
+
+  - id: strict-vs-prompt-only-nested/non-strict
+    family: strict-vs-prompt-only-nested
+    variant: non-strict
+    derived_from: {test: strict-vs-prompt-only-nested/canonical, rules: [strict_false]}
+    kind: task
+    description: The same request with strict off; hunts a nested object returned as a JSON-encoded string, a flattened level and prose around the JSON.
+    tags: ["feature:strict", "path:output"]
+    input: *strict_nested_input
+    output_schema: *strict_nested_schema
+    request: {strict: false}
+    grading: *strict_nested_grading
+    metadata:
+      depth: 5
+      traps: *strict_nested_traps
+
+  # ======================================================= strict-vs-prompt-only-rows60
+  # An array of 60 rows with a mechanical answer, sent strict and non-strict. Pretty-printed,
+  # the answer can pass 1,200 tokens, hence the explicit token limit on both variants.
+  - id: strict-vs-prompt-only-rows60/canonical
+    family: strict-vs-prompt-only-rows60
+    variant: canonical
+    kind: task
+    description: A 60-row array of small objects with the default strict enforcement; the baseline for the non-strict run of the same request.
+    tags: ["feature:strict", "path:output"]
+    input: &strict_rows60_input
+      system: >-
+        Generate the seat map that the user describes. Output one entry per seat: row by row,
+        starting with the lowest row number, and inside a row in alphabetical order of the seat
+        letter.
+      prompt: >-
+        The cabin has rows 1 to 10. Every row has six seats, lettered A to F. A and F are window
+        seats; B, C, D and E are not.
+    output_schema: &strict_rows60_schema
+      type: object
+      properties:
+        seats:
+          type: array
+          items:
+            type: object
+            properties:
+              row: {type: integer}
+              seat: {type: string, description: "Seat letter in upper case."}
+              window: {type: boolean, description: "true for a window seat."}
+            required: [row, seat, window]
+            additionalProperties: false
+      required: [seats]
+      additionalProperties: false
+    request: {max_output_tokens: 16000}
+    grading: &strict_rows60_grading
+      # The count is asserted on its own, so a dropped or repeated row reads as a
+      # constraint_violation and a wrong cell as a wrong_answer.
+      validate_against:
+        schema:
+          type: object
+          properties:
+            seats: {type: array, minItems: 60, maxItems: 60}
+      checks:
+        - type: fields
+          expected:
+            seats: [
+              {row: 1, seat: "A", window: true}, {row: 1, seat: "B", window: false}, {row: 1, seat: "C", window: false}, {row: 1, seat: "D", window: false}, {row: 1, seat: "E", window: false}, {row: 1, seat: "F", window: true},
+              {row: 2, seat: "A", window: true}, {row: 2, seat: "B", window: false}, {row: 2, seat: "C", window: false}, {row: 2, seat: "D", window: false}, {row: 2, seat: "E", window: false}, {row: 2, seat: "F", window: true},
+              {row: 3, seat: "A", window: true}, {row: 3, seat: "B", window: false}, {row: 3, seat: "C", window: false}, {row: 3, seat: "D", window: false}, {row: 3, seat: "E", window: false}, {row: 3, seat: "F", window: true},
+              {row: 4, seat: "A", window: true}, {row: 4, seat: "B", window: false}, {row: 4, seat: "C", window: false}, {row: 4, seat: "D", window: false}, {row: 4, seat: "E", window: false}, {row: 4, seat: "F", window: true},
+              {row: 5, seat: "A", window: true}, {row: 5, seat: "B", window: false}, {row: 5, seat: "C", window: false}, {row: 5, seat: "D", window: false}, {row: 5, seat: "E", window: false}, {row: 5, seat: "F", window: true},
+              {row: 6, seat: "A", window: true}, {row: 6, seat: "B", window: false}, {row: 6, seat: "C", window: false}, {row: 6, seat: "D", window: false}, {row: 6, seat: "E", window: false}, {row: 6, seat: "F", window: true},
+              {row: 7, seat: "A", window: true}, {row: 7, seat: "B", window: false}, {row: 7, seat: "C", window: false}, {row: 7, seat: "D", window: false}, {row: 7, seat: "E", window: false}, {row: 7, seat: "F", window: true},
+              {row: 8, seat: "A", window: true}, {row: 8, seat: "B", window: false}, {row: 8, seat: "C", window: false}, {row: 8, seat: "D", window: false}, {row: 8, seat: "E", window: false}, {row: 8, seat: "F", window: true},
+              {row: 9, seat: "A", window: true}, {row: 9, seat: "B", window: false}, {row: 9, seat: "C", window: false}, {row: 9, seat: "D", window: false}, {row: 9, seat: "E", window: false}, {row: 9, seat: "F", window: true},
+              {row: 10, seat: "A", window: true}, {row: 10, seat: "B", window: false}, {row: 10, seat: "C", window: false}, {row: 10, seat: "D", window: false}, {row: 10, seat: "E", window: false}, {row: 10, seat: "F", window: true}
+              ]
+    metadata:
+      rows: 60
+      traps: []
+
+  - id: strict-vs-prompt-only-rows60/non-strict
+    family: strict-vs-prompt-only-rows60
+    variant: non-strict
+    derived_from: {test: strict-vs-prompt-only-rows60/canonical, rules: [strict_false]}
+    kind: task
+    description: The same request with strict off; hunts a missing comma or bracket deep in a long array, rows dropped or summarised, and prose around the JSON.
+    tags: ["feature:strict", "path:output"]
+    input: *strict_rows60_input
+    output_schema: *strict_rows60_schema
+    request: {strict: false, max_output_tokens: 16000}
+    grading: *strict_rows60_grading
+    metadata:
+      rows: 60
+      traps: []
+
+  # =============================================================== money-representation
+  # Four amounts, one with a thousands separator and one without decimals.
+  # Canonical here is the `decimal-number` spelling.
+  - id: money-representation/canonical
+    family: money-representation
+    variant: canonical
+    kind: task
+    description: The decimal-number spelling (named canonical because it is the first of the three a developer writes), with amounts as JSON numbers in units of the currency; hunts a thousands separator read as a decimal point.
+    tags: ["feature:money-representation", "path:output"]
+    input: &money_representation_input
+      system: >-
+        Extract the currency and the amounts from the invoice summary. The schema says how an
+        amount is to be written.
+      prompt: >-
+        Invoice summary, all amounts in EUR: subtotal 1,249.50; shipping 5; VAT 250.90; total
+        due 1,505.40.
+    output_schema:
+      type: object
+      properties:
+        currency: {type: string, description: "ISO 4217 code as written in the text."}
+        subtotal: {type: number, description: "Amount in units of the currency, as a decimal number, for example 1234.5."}
+        shipping: {type: number, description: "Amount in units of the currency, as a decimal number, for example 1234.5."}
+        vat: {type: number, description: "Amount in units of the currency, as a decimal number, for example 1234.5."}
+        total: {type: number, description: "Amount in units of the currency, as a decimal number, for example 1234.5."}
+      required: [currency, subtotal, shipping, vat, total]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {currency: "EUR", subtotal: 1249.5, shipping: 5, vat: 250.9, total: 1505.4}
+          rules:
+            - {path: "$.subtotal", match: number, abs_tol: 0.001}
+            - {path: "$.shipping", match: number, abs_tol: 0.001}
+            - {path: "$.vat", match: number, abs_tol: 0.001}
+            - {path: "$.total", match: number, abs_tol: 0.001}
+    metadata:
+      spelling: decimal-number
+      traps: &money_representation_traps
+        - {field: subtotal, trap: "Written with a thousands separator."}
+        - {field: shipping, trap: "Written without decimals: 5, 500 or \"5.00\" depending on the spelling."}
+
+  - id: money-representation/minor-units-integer
+    family: money-representation
+    variant: minor-units-integer
+    derived_from: {test: money-representation/canonical, rules: [money_to_minor_units_integer]}
+    kind: task
+    description: Amounts as integers in minor units; hunts an amount left in euros or scaled by the wrong power of ten.
+    tags: ["feature:money-representation", "path:output"]
+    input: *money_representation_input
+    output_schema:
+      type: object
+      properties:
+        currency: {type: string, description: "ISO 4217 code as written in the text."}
+        subtotal: {type: integer, description: "Amount in minor units of the currency (cents), as a whole number: 12.34 is written 1234."}
+        shipping: {type: integer, description: "Amount in minor units of the currency (cents), as a whole number: 12.34 is written 1234."}
+        vat: {type: integer, description: "Amount in minor units of the currency (cents), as a whole number: 12.34 is written 1234."}
+        total: {type: integer, description: "Amount in minor units of the currency (cents), as a whole number: 12.34 is written 1234."}
+      required: [currency, subtotal, shipping, vat, total]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {currency: "EUR", subtotal: 124950, shipping: 500, vat: 25090, total: 150540}
+    metadata:
+      spelling: minor-units-integer
+      traps: *money_representation_traps
+
+  - id: money-representation/decimal-string
+    family: money-representation
+    variant: decimal-string
+    derived_from: {test: money-representation/canonical, rules: [money_to_decimal_string]}
+    kind: task
+    description: Amounts as strings with exactly two decimals, pinned by a pattern; hunts a kept thousands separator, a currency sign and a missing ".00".
+    tags: ["feature:money-representation", "path:output"]
+    input: *money_representation_input
+    output_schema:
+      type: object
+      properties:
+        currency: {type: string, description: "ISO 4217 code as written in the text."}
+        subtotal: {type: string, pattern: "^[0-9]+\\.[0-9]{2}$", description: "Amount as a string with exactly two decimals, a point as the decimal separator and no thousands separator, for example \"1234.50\"."}
+        shipping: {type: string, pattern: "^[0-9]+\\.[0-9]{2}$", description: "Amount as a string with exactly two decimals, a point as the decimal separator and no thousands separator, for example \"1234.50\"."}
+        vat: {type: string, pattern: "^[0-9]+\\.[0-9]{2}$", description: "Amount as a string with exactly two decimals, a point as the decimal separator and no thousands separator, for example \"1234.50\"."}
+        total: {type: string, pattern: "^[0-9]+\\.[0-9]{2}$", description: "Amount as a string with exactly two decimals, a point as the decimal separator and no thousands separator, for example \"1234.50\"."}
+      required: [currency, subtotal, shipping, vat, total]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: {currency: "EUR", subtotal: "1249.50", shipping: "5.00", vat: "250.90", total: "1505.40"}
+    metadata:
+      spelling: decimal-string
+      traps: *money_representation_traps
+
+  # ======================================================================== rows-layout
+  # A table of five rows and three columns with one empty cell.
+  # Canonical here is the `row-objects` spelling.
+  - id: rows-layout/canonical
+    family: rows-layout
+    variant: canonical
+    kind: task
+    description: The row-objects spelling (named canonical because it is the first of the two a developer writes), a table as an array of row objects with one null cell; the baseline for the columnar layout.
+    tags: ["feature:rows-layout", "path:output"]
+    input: &rows_layout_input
+      system: >-
+        Turn the stock list into a table. Keep the items in the order of the text and copy each
+        SKU exactly as written. Use null for a price that the text does not give.
+      prompt: >-
+        Stock on hand: 14 x KET-01 at 24.90 each, 6 x TOA-02 at 39.00 each, 22 x MUG-07 at 4.50
+        each, 3 x BLE-04 (price not set yet) and 9 x TEA-05 at 18.00 each.
+    output_schema:
+      type: object
+      properties:
+        rows:
+          type: array
+          description: "One entry per item, in the order of the text."
+          items:
+            type: object
+            properties:
+              sku: {type: string}
+              quantity: {type: integer}
+              unit_price: {type: [number, "null"], description: "Price of one unit; null when the text gives none."}
+            required: [sku, quantity, unit_price]
+            additionalProperties: false
+      required: [rows]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            rows:
+              - {sku: "KET-01", quantity: 14, unit_price: 24.9}
+              - {sku: "TOA-02", quantity: 6, unit_price: 39}
+              - {sku: "MUG-07", quantity: 22, unit_price: 4.5}
+              - {sku: "BLE-04", quantity: 3, unit_price: null}
+              - {sku: "TEA-05", quantity: 9, unit_price: 18}
+          rules:
+            - {path: "$.rows[*].unit_price", match: number, abs_tol: 0.001}
+            # The empty cell is compared exactly: a number rule never matches null.
+            - {path: "$.rows[3].unit_price", match: exact}
+    metadata:
+      spelling: row-objects
+      traps: &rows_layout_traps
+        - {field: unit_price, trap: "The fourth item has no price: null in its place, which in the columnar layout keeps the later prices aligned."}
+
+  - id: rows-layout/columnar
+    family: rows-layout
+    variant: columnar
+    derived_from: {test: rows-layout/canonical, rules: [rows_to_parallel_columns]}
+    kind: task
+    description: The table as one array per column; hunts columns of unequal length and prices shifted up by one after the empty cell.
+    tags: ["feature:rows-layout", "path:output"]
+    input: *rows_layout_input
+    output_schema:
+      type: object
+      properties:
+        sku: {type: array, description: "SKU of every item, in the order of the text.", items: {type: string}}
+        quantity: {type: array, description: "Quantity of every item, in the same order as sku.", items: {type: integer}}
+        unit_price: {type: array, description: "Price of one unit of every item, in the same order as sku; null where the text gives none.", items: {type: [number, "null"]}}
+      required: [sku, quantity, unit_price]
+      additionalProperties: false
+    grading:
+      # Five items in the text, so every column has five entries.
+      validate_against:
+        schema:
+          type: object
+          properties:
+            sku: {type: array, minItems: 5, maxItems: 5}
+            quantity: {type: array, minItems: 5, maxItems: 5}
+            unit_price: {type: array, minItems: 5, maxItems: 5}
+      checks:
+        - type: fields
+          expected:
+            sku: ["KET-01", "TOA-02", "MUG-07", "BLE-04", "TEA-05"]
+            quantity: [14, 6, 22, 3, 9]
+            unit_price: [24.9, 39, 4.5, null, 18]
+          rules:
+            - {path: "$.unit_price[*]", match: number, abs_tol: 0.001}
+            # The empty cell is compared exactly: a number rule never matches null.
+            - {path: "$.unit_price[3]", match: exact}
+    metadata:
+      spelling: columnar
+      traps: *rows_layout_traps
+
+  # ===================================================================== nesting-layout
+  # Ten leaf values, grouped into four objects or laid flat with prefixed keys.
+  # Canonical here is the `nested` spelling.
+  - id: nesting-layout/canonical
+    family: nesting-layout
+    variant: canonical
+    kind: task
+    description: The nested spelling (named canonical because it is the first of the two a developer writes), ten values grouped into four sub-objects; the baseline for the flattened layout.
+    tags: ["feature:nested", "path:output"]
+    input: &nesting_layout_input
+      system: >-
+        Record the booking. Copy names, codes, emails and dates exactly as written.
+      prompt: >-
+        Booking for Noor Haddad (noor.haddad@example.com): a double room at hotel GNT-04 in
+        Ghent, check-in 2026-06-12, check-out 2026-06-15, 3 nights at 140.00 EUR per night.
+    output_schema:
+      type: object
+      properties:
+        guest:
+          type: object
+          properties:
+            name: {type: string}
+            email: {type: string}
+          required: [name, email]
+          additionalProperties: false
+        hotel:
+          type: object
+          properties:
+            code: {type: string}
+            city: {type: string}
+          required: [code, city]
+          additionalProperties: false
+        stay:
+          type: object
+          properties:
+            room_type: {type: string, enum: [single, double, suite]}
+            check_in: {type: string, description: "Date as YYYY-MM-DD."}
+            check_out: {type: string, description: "Date as YYYY-MM-DD."}
+            nights: {type: integer}
+          required: [room_type, check_in, check_out, nights]
+          additionalProperties: false
+        price:
+          type: object
+          properties:
+            per_night: {type: number}
+            currency: {type: string, description: "ISO 4217 code as written."}
+          required: [per_night, currency]
+          additionalProperties: false
+      required: [guest, hotel, stay, price]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            guest: {name: "Noor Haddad", email: "noor.haddad@example.com"}
+            hotel: {code: "GNT-04", city: "Ghent"}
+            stay: {room_type: double, check_in: "2026-06-12", check_out: "2026-06-15", nights: 3}
+            price: {per_night: 140, currency: "EUR"}
+          rules:
+            - {path: "$.price.per_night", match: number, abs_tol: 0.001}
+    metadata:
+      spelling: nested
+      traps: []
+
+  - id: nesting-layout/flattened
+    family: nesting-layout
+    variant: flattened
+    derived_from: {test: nesting-layout/canonical, rules: [nested_objects_to_prefixed_keys]}
+    kind: task
+    description: The same ten values as one flat object with prefixed keys; hunts values that land under the wrong prefix once the grouping is gone.
+    tags: ["feature:nested", "path:output"]
+    input: *nesting_layout_input
+    output_schema:
+      type: object
+      properties:
+        guest_name: {type: string}
+        guest_email: {type: string}
+        hotel_code: {type: string}
+        hotel_city: {type: string}
+        stay_room_type: {type: string, enum: [single, double, suite]}
+        stay_check_in: {type: string, description: "Date as YYYY-MM-DD."}
+        stay_check_out: {type: string, description: "Date as YYYY-MM-DD."}
+        stay_nights: {type: integer}
+        price_per_night: {type: number}
+        price_currency: {type: string, description: "ISO 4217 code as written."}
+      required: [guest_name, guest_email, hotel_code, hotel_city, stay_room_type, stay_check_in, stay_check_out, stay_nights, price_per_night, price_currency]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            guest_name: "Noor Haddad"
+            guest_email: "noor.haddad@example.com"
+            hotel_code: "GNT-04"
+            hotel_city: "Ghent"
+            stay_room_type: double
+            stay_check_in: "2026-06-12"
+            stay_check_out: "2026-06-15"
+            stay_nights: 3
+            price_per_night: 140
+            price_currency: "EUR"
+          rules:
+            - {path: "$.price_per_night", match: number, abs_tol: 0.001}
+    metadata:
+      spelling: flattened
+      traps: []
+
+  # ========================================================================= defs-reuse
+  # Two properties of the same shape.
+  - id: defs-reuse/canonical
+    family: defs-reuse
+    variant: canonical
+    kind: task
+    description: One definition under $defs referenced by two properties; hunts a rejected $ref and the two locations swapped or blended.
+    tags: ["feature:$ref", "path:output"]
+    input: &defs_reuse_input
+      system: >-
+        Record the transfer order. Copy warehouse codes exactly as written.
+      prompt: >-
+        Move 40 pallets from the Rotterdam warehouse (code RTM-2, dock 14) to the Antwerp
+        warehouse (code ANR-1, dock 3).
+    output_schema:
+      type: object
+      properties:
+        pallets: {type: integer}
+        origin: {$ref: "#/$defs/location"}
+        destination: {$ref: "#/$defs/location"}
+      required: [pallets, origin, destination]
+      additionalProperties: false
+      $defs:
+        location:
+          type: object
+          properties:
+            code: {type: string, description: "Warehouse code."}
+            city: {type: string}
+            dock: {type: integer}
+          required: [code, city, dock]
+          additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: &defs_reuse_expected
+            pallets: 40
+            origin: {code: "RTM-2", city: "Rotterdam", dock: 14}
+            destination: {code: "ANR-1", city: "Antwerp", dock: 3}
+    metadata:
+      traps: &defs_reuse_traps
+        - {field: origin, trap: "Two locations of the same shape in one sentence; their codes and docks must not be swapped or blended."}
+
+  - id: defs-reuse/inlined
+    family: defs-reuse
+    variant: inlined
+    derived_from: {test: defs-reuse/canonical, rules: [refs_inlined]}
+    kind: task
+    description: The shared definition written out in both places; hunts any difference from the $ref spelling, which describes the same set of documents.
+    tags: ["feature:$ref", "path:output"]
+    input: *defs_reuse_input
+    output_schema:
+      type: object
+      properties:
+        pallets: {type: integer}
+        origin:
+          type: object
+          properties:
+            code: {type: string, description: "Warehouse code."}
+            city: {type: string}
+            dock: {type: integer}
+          required: [code, city, dock]
+          additionalProperties: false
+        destination:
+          type: object
+          properties:
+            code: {type: string, description: "Warehouse code."}
+            city: {type: string}
+            dock: {type: integer}
+          required: [code, city, dock]
+          additionalProperties: false
+      required: [pallets, origin, destination]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: *defs_reuse_expected
+    metadata:
+      traps: *defs_reuse_traps

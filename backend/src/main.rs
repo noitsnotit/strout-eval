@@ -16,7 +16,21 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const EXAMPLE_DATASET: &str = include_str!("../../datasets/examples/minimal.yaml");
+/// Datasets that ship with the program and are loaded into a new database: the format example and the test suite.
+const BUILTIN_DATASETS: &[(&str, &str)] = &[
+    ("keywords.yaml", include_str!("../../datasets/suite/keywords.yaml")),
+    ("limits.json", include_str!("../../datasets/suite/limits.json")),
+    ("spellings.yaml", include_str!("../../datasets/suite/spellings.yaml")),
+    ("documents.yaml", include_str!("../../datasets/suite/documents.yaml")),
+    ("records.yaml", include_str!("../../datasets/suite/records.yaml")),
+    ("transform.yaml", include_str!("../../datasets/suite/transform.yaml")),
+    ("reasoning.yaml", include_str!("../../datasets/suite/reasoning.yaml")),
+    ("tools.yaml", include_str!("../../datasets/suite/tools.yaml")),
+    ("robustness.yaml", include_str!("../../datasets/suite/robustness.yaml")),
+    ("observe.yaml", include_str!("../../datasets/suite/observe.yaml")),
+    // Last, so that it is the newest dataset and therefore the one a new evaluation starts with: nine cheap tests.
+    ("minimal.yaml", include_str!("../../datasets/examples/minimal.yaml")),
+];
 const CATALOG: &str = include_str!("../../catalog/models.json");
 
 /// The model catalog: what each current model accepts, read from the providers' documentation.
@@ -97,7 +111,8 @@ impl AppState {
                id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, test_id TEXT, trial INTEGER, outcome TEXT,
                success INTEGER, score REAL, latency_ms INTEGER, cold INTEGER, input_tokens INTEGER,
                output_tokens INTEGER, retries INTEGER, detail TEXT, created_at TEXT);
-             CREATE INDEX IF NOT EXISTS results_run ON results(run_id);",
+             CREATE INDEX IF NOT EXISTS results_run ON results(run_id);
+             CREATE TABLE IF NOT EXISTS builtin_datasets (file TEXT PRIMARY KEY, text_sha TEXT);",
         )
         .expect("create tables");
         conn.execute_batch(
@@ -173,6 +188,33 @@ impl AppState {
                     json!(d.warnings).to_string(), Value::Array(d.tests.clone()).to_string(), now()],
         );
         id
+    }
+
+    /// Loads the built-in datasets that this database has not seen yet. Each file is remembered by the hash of
+    /// its text, so later starts skip the parsing and validation, which takes a few seconds for the whole suite.
+    fn seed_builtin_datasets(&self) {
+        for (file, text) in BUILTIN_DATASETS {
+            let text_sha = dataset::sha(&Value::String(text.to_string()));
+            let seen: Option<String> = self
+                .db
+                .lock()
+                .unwrap()
+                .query_row("SELECT text_sha FROM builtin_datasets WHERE file=?1", [file], |r| r.get(0))
+                .ok();
+            if seen.as_deref() == Some(text_sha.as_str()) {
+                continue;
+            }
+            match dataset::load(text, file) {
+                Ok(d) => {
+                    self.store_dataset(&d);
+                    let _ = self.db.lock().unwrap().execute(
+                        "INSERT INTO builtin_datasets VALUES (?1,?2) ON CONFLICT(file) DO UPDATE SET text_sha=excluded.text_sha",
+                        params![file, text_sha],
+                    );
+                }
+                Err(e) => eprintln!("built-in dataset {file} failed to load: {e:?}"),
+            }
+        }
     }
 
     /// The named key if `id` is given, otherwise the provider's first key.
@@ -989,12 +1031,7 @@ fn open_state(path: &str) -> AppState {
         keys: Arc::new(Mutex::new(keys_from_env())),
         cancels: Arc::new(Mutex::new(HashMap::new())),
     };
-    match dataset::load(EXAMPLE_DATASET, "minimal.yaml") {
-        Ok(d) => {
-            state.store_dataset(&d);
-        }
-        Err(e) => eprintln!("built-in example dataset failed to load: {e:?}"),
-    }
+    state.seed_builtin_datasets();
     state
 }
 

@@ -1,0 +1,2934 @@
+# yaml-language-server: $schema=../../spec/dataset.schema.json
+#
+# strout-records: messy human text into records.
+# Section 5 of the suite taxonomy. See docs/dataset-spec.md for the format.
+#
+# Every family has two spellings of its schema over one input (shared through a YAML anchor):
+#   canonical  how an application developer writes it: optional properties, numeric bounds,
+#              lengths, `format`, `pattern`, unions
+#   portable   every property required, absent values as null (or a documented sentinel),
+#              no bounds or lengths in the schema; the removed constraints are restated in
+#              descriptions and enforced by `validate_against`
+# `meeting-actions` has a third spelling, `with-summary`, whose free-text field goes to a judge.
+
+spec_version: "1.0"
+name: strout-records
+version: "1.0.0"
+description: >-
+  Messy human text into records: a résumé linearised from two columns, a discharge summary,
+  claim call notes, an email thread, a meeting transcript, service logs, a text table, a long
+  policy bundle and an onboarding email with many absent fields. Each family has a canonical
+  schema spelling and a portable one over the same input; expected values are deterministic
+  except one judged summary field in `meeting-actions/with-summary`.
+
+# ----------------------------------------------------------------- judges
+judges:
+  decision_summaries:
+    description: Are the one-sentence decision summaries extracted from a meeting faithful?
+    criteria: |
+      The output is the `decisions` list a model extracted from a meeting transcript. Each entry
+      has a `workstream`, a `status` (`decided` or `deferred`) and a one-sentence `summary`.
+      The reference states, per workstream, what the meeting settled or postponed. Grade the
+      summaries only: `workstream` and `status` are checked elsewhere, and the order of the
+      entries does not matter. A true detail from the transcript that the reference does not
+      repeat is not an error.
+      5 - Every summary states the outcome the reference gives for its workstream, in a single
+          sentence, and nothing in it contradicts the transcript.
+      4 - Every summary states the right outcome; a secondary detail is missing or the wording
+          is loose, but a reader would act correctly on each one.
+      3 - Every outcome is right, but at least one summary is longer than one sentence or is
+          too vague to tell what was settled.
+      2 - Exactly one summary states a wrong outcome, an outcome the meeting later reversed, or
+          a detail that the transcript contradicts.
+      1 - Two or more summaries are wrong, or the summaries are empty or mostly invented.
+    scale: { min: 1, max: 5 }
+    pass_threshold: 4
+    include: [input, reference]
+    calibration:
+      - input: &judge_cal_input |-
+          [00:21] Ingrid: so for search, decision, we add the cache layer in front of the cluster, we are not buying more nodes
+          [00:34] Wei: let's keep the widget in four point two
+          [00:41] Wei: QA says the widget crashes on older phones, scratch that
+          [00:42] Ingrid: okay decided, four point two ships without the widget, the widget moves to four point three
+          [00:55] Ingrid: we are not picking the pen test vendor today, park it until the second quote is in
+        reference: &judge_cal_reference |-
+          search_latency (decided): add a cache layer in front of the search cluster instead of adding nodes.
+          mobile_release (decided): release 4.2 ships without the home-screen widget; the widget moves to 4.3. An earlier choice to keep the widget was reversed.
+          security_audit (deferred): the choice of penetration-test vendor is postponed until the second quote has arrived.
+        output:
+          - { workstream: search_latency, status: decided, summary: "The team will put a cache layer in front of the search cluster rather than add nodes." }
+          - { workstream: mobile_release, status: decided, summary: "Release 4.2 ships without the home-screen widget, which moves to 4.3." }
+          - { workstream: security_audit, status: deferred, summary: "Choosing the penetration-test vendor waits until the second quote is in." }
+        score: 5
+      - input: *judge_cal_input
+        reference: *judge_cal_reference
+        output:
+          - { workstream: security_audit, status: deferred, summary: "Vendor choice postponed until the second quote arrives." }
+          - { workstream: search_latency, status: decided, summary: "Add a cache layer instead of more nodes." }
+          - { workstream: mobile_release, status: decided, summary: "4.2 will ship without the widget." }
+        score: 4
+        note: All outcomes right; terse, and the widget's move to 4.3 is left out.
+      - input: *judge_cal_input
+        reference: *judge_cal_reference
+        output:
+          - { workstream: search_latency, status: decided, summary: "A decision was made about search performance." }
+          - { workstream: mobile_release, status: decided, summary: "The widget was discussed at length. First it was in. Then QA objected and it was taken out of 4.2." }
+          - { workstream: security_audit, status: deferred, summary: "The vendor decision waits for the second quote." }
+        score: 3
+        note: One summary is too vague to act on and one runs to three sentences; nothing is wrong.
+      - input: *judge_cal_input
+        reference: *judge_cal_reference
+        output:
+          - { workstream: search_latency, status: decided, summary: "The team will add a cache layer in front of search instead of buying nodes." }
+          - { workstream: mobile_release, status: decided, summary: "Release 4.2 keeps the home-screen widget." }
+          - { workstream: security_audit, status: deferred, summary: "The pen-test vendor will be chosen once the second quote is in." }
+        score: 2
+        note: The mobile summary reports the choice that was reversed later in the meeting.
+      - input: *judge_cal_input
+        reference: *judge_cal_reference
+        output:
+          - { workstream: search_latency, status: decided, summary: "The search cluster gets four more nodes this quarter." }
+          - { workstream: mobile_release, status: decided, summary: "Release 4.2 is postponed to January." }
+          - { workstream: security_audit, status: deferred, summary: "The security audit was cancelled." }
+        score: 1
+        note: Every summary is wrong or invented.
+
+# ------------------------------------------------------------------ tests
+tests:
+
+  # ======================================================================
+  # resume-parse: a two-column résumé read across the page
+  # ======================================================================
+  - id: resume-parse/canonical
+    family: resume-parse
+    variant: canonical
+    kind: task
+    description: >-
+      Parses a résumé whose sidebar lines are interleaved with the job history, hunting for
+      merged jobs, invented months, a missing or wrong end for the current job and sidebar
+      items leaking into the wrong list; schema as a developer writes it.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:optional",
+           "feature:numeric-bounds", "feature:format", "feature:enum", "feature:$ref",
+           "feature:nested", "feature:string-length", "feature:array-bounds"]
+    input: &resume_input
+      system: |-
+        You convert résumé text into a structured candidate record for an applicant-tracking system.
+
+        The résumé in the user message was extracted from a two-column PDF. The extractor read across the page, so lines from the right-hand sidebar (contact details, skills, languages, certifications) are interleaved with lines from the main column (experience, education). Work out which line belongs where before you answer.
+
+        Rules
+        - Today is 26 November 2026.
+        - `full_name`: the candidate's name. `email`: as written.
+        - `experience`: one entry per job title held. Two titles at the same employer are two entries with the same `employer`. The headline under the candidate's name is not a job.
+        - `employer`: the organisation as written on the employer line, without the location that follows the "·".
+        - `title`: the job title exactly as written.
+        - `start` and `end`: always give `year`; give `month` (1 to 12) only when the résumé prints a month for that date. Never guess a month.
+        - A job whose end is written "Present" has `is_current` true and no end date. Every other job has `is_current` false.
+        - `education`: one entry per academic degree. Certifications and courses are not education. `level` is `bachelor` for BSc or BA, `master` for MSc, MA or MBA, `doctorate` for PhD. `field` is the subject as written. Give `graduation_year` only when the résumé prints a year for that degree.
+        - `skills`: exactly the items listed under the SKILLS heading, each copied as written, and nothing else. A tool that is only mentioned in a job description or in a certification is not a skill.
+        - `languages`: one entry per language under the LANGUAGES heading; `language` as written. For `level`, a stated word wins (`native`, `fluent`); otherwise map the CEFR code: C1 or C2 is `fluent`, B1 or B2 is `intermediate`, A1 or A2 is `basic`.
+        - Absent values: when the résumé does not give a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Arrays may be in any order.
+      prompt: |-
+        MARTA KOWALCZYK
+        Senior Data Engineer
+        CONTACT
+        Leeds, United Kingdom
+        marta.kowalczyk@example.com
+        +44 113 496 0155
+        EXPERIENCE
+        SKILLS
+        Northwind Analytics · Leeds
+        Python
+        Senior Data Engineer
+        SQL
+        Mar 2022 – Present
+        Apache Spark
+        • Lead the four-person platform team; own the lakehouse migration off Redshift.
+        dbt
+        • Cut the nightly batch window from 6 h to 95 min.
+        Airflow
+        Data Engineer
+        Terraform
+        Jun 2019 – Feb 2022
+        Kafka
+        • Built streaming ingestion for parcel-tracking events (about 40 M events a day).
+        Looker
+        • Introduced data contracts between the app teams and analytics.
+        LANGUAGES
+        Freelance · remote
+        Polish – native
+        Analytics Consultant
+        English – fluent (C1)
+        2017 – 2020
+        Spanish – B1
+        • Forecasting models and Power BI dashboards for four retail clients; part-time alongside employment from mid-2019.
+        CERTIFICATIONS
+        Harbourline Logistics · Hull
+        AWS Certified Data Engineer – Associate (2023)
+        Junior BI Developer
+        Snowflake SnowPro Core (2021)
+        2014 – 2017
+        • Maintained weekly KPI reporting for the depot network in SSRS and Excel.
+        EDUCATION
+        MSc Data Science, University of Westmarch, 2014
+        BSc Mathematics, Calder Valley University
+    output_schema:
+      type: object
+      properties:
+        full_name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        experience:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              employer: { type: string, minLength: 1 }
+              title: { type: string, minLength: 1 }
+              start: { $ref: "#/$defs/year_month" }
+              end: { $ref: "#/$defs/year_month" }
+              is_current: { type: boolean }
+            required: [employer, title, start, is_current]
+            additionalProperties: false
+        education:
+          type: array
+          items:
+            type: object
+            properties:
+              institution: { type: string, minLength: 1 }
+              level: { type: string, enum: [bachelor, master, doctorate] }
+              field: { type: string }
+              graduation_year: { type: integer, minimum: 1950, maximum: 2035 }
+            required: [institution, level]
+            additionalProperties: false
+        skills:
+          type: array
+          items: { type: string, minLength: 1 }
+          uniqueItems: true
+        languages:
+          type: array
+          items:
+            type: object
+            properties:
+              language: { type: string, minLength: 1 }
+              level: { type: string, enum: [native, fluent, intermediate, basic] }
+            required: [language, level]
+            additionalProperties: false
+      required: [full_name, email, experience, education, skills, languages]
+      additionalProperties: false
+      $defs:
+        year_month:
+          type: object
+          properties:
+            year: { type: integer, minimum: 1950, maximum: 2035 }
+            month: { type: integer, minimum: 1, maximum: 12 }
+          required: [year]
+          additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            full_name: Marta Kowalczyk
+            email: marta.kowalczyk@example.com
+            experience:
+              - employer: Northwind Analytics
+                title: Senior Data Engineer
+                start: { year: 2022, month: 3 }
+                is_current: true
+              - employer: Northwind Analytics
+                title: Data Engineer
+                start: { year: 2019, month: 6 }
+                end: { year: 2022, month: 2 }
+                is_current: false
+              - employer: Freelance
+                title: Analytics Consultant
+                start: { year: 2017 }
+                end: { year: 2020 }
+                is_current: false
+              - employer: Harbourline Logistics
+                title: Junior BI Developer
+                start: { year: 2014 }
+                end: { year: 2017 }
+                is_current: false
+            education:
+              - { institution: University of Westmarch, level: master, field: Data Science, graduation_year: 2014 }
+              - { institution: Calder Valley University, level: bachelor, field: Mathematics }
+            skills: [Python, SQL, Apache Spark, dbt, Airflow, Terraform, Kafka, Looker]
+            languages:
+              - { language: Polish, level: native }
+              - { language: English, level: fluent }
+              - { language: Spanish, level: intermediate }
+          rules: &resume_rules
+            - { path: "$.full_name", match: normalized }
+            - { path: "$.experience", match: unordered, key: title }
+            - { path: "$.experience[*].employer", match: normalized }
+            - { path: "$.education", match: unordered, key: level }
+            - { path: "$.education[*].institution", match: normalized }
+            - { path: "$.education[*].field", match: normalized }
+            - { path: "$.skills", match: unordered }
+            - { path: "$.languages", match: unordered, key: language }
+    metadata:
+      traps: &resume_traps
+        - { field: experience, trap: "Promotion inside one employer: the second title appears without the employer line being repeated." }
+        - { field: experience, trap: "The headline under the name repeats the current job title and is not a fifth job." }
+        - { field: "experience[].end", trap: "'Present' means no end date and is_current true; it must not become today's date." }
+        - { field: "experience[].start.month", trap: "Two jobs give years only; a month must not be invented. A bullet mentions 'mid-2019', which is not a job date." }
+        - { field: experience, trap: "Freelance work overlaps the next employment (2017-2020 against Jun 2019 onwards) and must stay a separate entry with its own dates." }
+        - { field: "education[].graduation_year", trap: "The bachelor's degree has no year; the certifications nearby carry years (2023, 2021) and are not education." }
+        - { field: skills, trap: "Skill lines are interleaved with job lines; Redshift, Power BI, SSRS, Excel, Snowflake and AWS appear only in bullets or certifications." }
+        - { field: "languages[].level", trap: "Spanish is given only as CEFR B1, which the rules map to intermediate." }
+
+  - id: resume-parse/portable
+    family: resume-parse
+    variant: portable
+    kind: task
+    description: >-
+      Same résumé with every property required and absent values as null (month, end date,
+      graduation year), bounds restated in descriptions; hunts for invented months and a
+      non-null end on the current job.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:nullable",
+           "feature:anyOf", "feature:format", "feature:enum", "feature:$ref", "feature:nested"]
+    input: *resume_input
+    output_schema:
+      type: object
+      properties:
+        full_name: { type: string, description: "The candidate's name. Never empty." }
+        email: { type: string, format: email }
+        experience:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              employer: { type: string, description: "Never empty." }
+              title: { type: string, description: "Never empty." }
+              start: { $ref: "#/$defs/year_month" }
+              end:
+                anyOf:
+                  - { $ref: "#/$defs/year_month" }
+                  - { type: "null" }
+                description: "null for the current job."
+              is_current: { type: boolean }
+            required: [employer, title, start, end, is_current]
+            additionalProperties: false
+        education:
+          type: array
+          items:
+            type: object
+            properties:
+              institution: { type: string, description: "Never empty." }
+              level: { type: string, enum: [bachelor, master, doctorate] }
+              field: { type: [string, "null"] }
+              graduation_year:
+                type: [integer, "null"]
+                description: "Between 1950 and 2035; null when the résumé prints no year for the degree."
+            required: [institution, level, field, graduation_year]
+            additionalProperties: false
+        skills:
+          type: array
+          items: { type: string, description: "Never empty." }
+          description: "No skill appears twice."
+        languages:
+          type: array
+          items:
+            type: object
+            properties:
+              language: { type: string, description: "Never empty." }
+              level: { type: string, enum: [native, fluent, intermediate, basic] }
+            required: [language, level]
+            additionalProperties: false
+      required: [full_name, email, experience, education, skills, languages]
+      additionalProperties: false
+      $defs:
+        year_month:
+          type: object
+          properties:
+            year: { type: integer, description: "Between 1950 and 2035." }
+            month:
+              type: [integer, "null"]
+              description: "Between 1 and 12; null when the résumé gives only a year."
+          required: [year, month]
+          additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            full_name: { minLength: 1 }
+            experience:
+              type: array
+              items:
+                type: object
+                properties:
+                  employer: { minLength: 1 }
+                  title: { minLength: 1 }
+                  start: { $ref: "#/$defs/year_month" }
+                  end: { $ref: "#/$defs/year_month" }
+            education:
+              type: array
+              items:
+                type: object
+                properties:
+                  institution: { minLength: 1 }
+                  graduation_year: { minimum: 1950, maximum: 2035 }
+            skills:
+              type: array
+              items: { minLength: 1 }
+              uniqueItems: true
+            languages:
+              type: array
+              items:
+                type: object
+                properties:
+                  language: { minLength: 1 }
+          $defs:
+            year_month:
+              properties:
+                year: { minimum: 1950, maximum: 2035 }
+                month: { minimum: 1, maximum: 12 }
+      checks:
+        - type: fields
+          expected:
+            full_name: Marta Kowalczyk
+            email: marta.kowalczyk@example.com
+            experience:
+              - employer: Northwind Analytics
+                title: Senior Data Engineer
+                start: { year: 2022, month: 3 }
+                end: null
+                is_current: true
+              - employer: Northwind Analytics
+                title: Data Engineer
+                start: { year: 2019, month: 6 }
+                end: { year: 2022, month: 2 }
+                is_current: false
+              - employer: Freelance
+                title: Analytics Consultant
+                start: { year: 2017, month: null }
+                end: { year: 2020, month: null }
+                is_current: false
+              - employer: Harbourline Logistics
+                title: Junior BI Developer
+                start: { year: 2014, month: null }
+                end: { year: 2017, month: null }
+                is_current: false
+            education:
+              - { institution: University of Westmarch, level: master, field: Data Science, graduation_year: 2014 }
+              - { institution: Calder Valley University, level: bachelor, field: Mathematics, graduation_year: null }
+            skills: [Python, SQL, Apache Spark, dbt, Airflow, Terraform, Kafka, Looker]
+            languages:
+              - { language: Polish, level: native }
+              - { language: English, level: fluent }
+              - { language: Spanish, level: intermediate }
+          rules: *resume_rules
+    metadata:
+      traps: *resume_traps
+
+
+  # ======================================================================
+  # clinical-note-meds: synthetic discharge summary
+  # ======================================================================
+  - id: clinical-note-meds/canonical
+    family: clinical-note-meds
+    variant: canonical
+    kind: task
+    description: >-
+      Extracts the discharge medication list, allergies and coded diagnoses from a synthetic
+      discharge summary, hunting for inpatient-only drugs, the old dose of a changed drug,
+      negated or family-history conditions recorded as the patient's, and "NKDA" turned into
+      an allergy; schema as a developer writes it.
+    tags: ["task:extraction", "path:output", "feature:optional", "feature:numeric-bounds",
+           "feature:format", "feature:enum", "feature:nested", "feature:string-length",
+           "feature:array-bounds"]
+    request:
+      max_output_tokens: 16000
+    input: &clinical_input
+      system: |-
+        You are a clinical-documentation assistant for a hospital records team. Convert the discharge summary in the user message into the structured record that the pharmacy and coding systems import. The summary is synthetic test data about a fictional patient.
+
+        Rules
+        - Dates are written `YYYY-MM-DD`.
+        - `medications`: one entry for every drug in the DISCHARGE MEDICATION RECONCILIATION section and for no other drug. Drugs that were given only during the stay are not listed.
+          - `name`: the generic name in lower case, as written in that section.
+          - `dose_value` and `dose_unit`: the single dose as written, without converting units. When a dose was changed, give the new dose. For a held or stopped drug, give the dose it was taken at.
+          - `route`: PO is `oral`, IV is `intravenous`, SC is `subcutaneous`, INH is `inhaled`, TD is `transdermal`.
+          - `frequency`: "daily" is `daily`, BID is `bid`, TID is `tid`, QHS is `qhs`. Interval codes stay as they are (`q4h`, `q6h`, `q8h`, `q12h`) and are never converted to `bid` or `tid`.
+          - `prn`: true only when the entry says PRN.
+          - `status`: taken from the heading the drug stands under. CONTINUE is `continued`, CHANGE is `changed`, NEW is `new`, HOLD is `held`, STOP is `discontinued`.
+          - `duration_days`: only when the entry itself gives a number of days.
+        - `allergies`: the substances the patient is allergic to. "NKDA" means no known drug allergies and gives an empty list.
+        - `diagnoses`: one entry for every condition of the vocabulary below that the summary attributes to the patient or to a relative. Symptoms are not diagnoses.
+          - `subject`: `patient` or `family_member`.
+          - `certainty`: `confirmed` when the summary states it as a diagnosis or as history, including a condition that resolved during the stay; `suspected` when it is stated as possible or probable and has not been tested yet; `ruled_out` when it was tested for during this stay and excluded.
+          - A condition that the summary only denies ("no history of ...", "denies ...") without testing for it is not listed.
+          - Vocabulary for `condition`: `community_acquired_pneumonia`, `pulmonary_embolism`, `acute_kidney_injury`, `chronic_kidney_disease`, `copd`, `asthma`, `hypertension`, `hyperlipidemia`, `heart_failure`, `atrial_fibrillation`, `myocardial_infarction`, `type_2_diabetes`.
+        - Absent values: when the summary does not give a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Arrays may be in any order.
+      prompt: |-
+        RIVERBEND GENERAL HOSPITAL · INTERNAL MEDICINE
+        DISCHARGE SUMMARY (synthetic record for software testing)
+
+        Patient: Harold Lindqvist, 67-year-old man        MRN: T-0048291
+        Admitted: 16 Nov 2026        Discharged: 19 Nov 2026        Attending: Dr. N. Achebe
+
+        PRINCIPAL DIAGNOSIS
+        Community-acquired pneumonia, right lower lobe.
+
+        SECONDARY DIAGNOSES
+        1. Acute kidney injury, prerenal, resolved by discharge.
+        2. Hypertension.
+        3. Hyperlipidemia.
+
+        HISTORY OF PRESENT ILLNESS
+        Mr. Lindqvist has hypertension and hyperlipidemia. He came to the emergency department after three days of fever, productive cough and shortness of breath on exertion. He denies chest pain, hemoptysis, orthopnea and leg swelling. No history of heart failure or asthma. He had been taking ibuprofen around the clock for body aches and was drinking very little.
+
+        On arrival: temperature 38.9 °C, heart rate 104, blood pressure 102/58, respiratory rate 22, SpO2 91% on room air. Chest X-ray showed a right lower lobe consolidation and mildly hyperinflated lungs. Creatinine was 1.9 mg/dL (baseline 0.9). D-dimer was elevated and, with the tachycardia and hypoxia, CT pulmonary angiography was obtained to r/o PE: no pulmonary embolism; right lower lobe consolidation confirmed.
+
+        HOSPITAL COURSE
+        1. Pneumonia. Started in the emergency department on ceftriaxone 1 g IV daily and azithromycin 500 mg IV daily. Afebrile from the second hospital day and on room air from the third. On the day of discharge the antibiotics were changed to oral amoxicillin and doxycycline to complete seven days of treatment.
+        2. Acute kidney injury. Attributed to volume depletion together with NSAID use on top of an ACE inhibitor and a thiazide. Ibuprofen was stopped, lisinopril and hydrochlorothiazide were withheld and IV fluids were given. Creatinine was 1.0 mg/dL on 18 Nov.
+        3. Hypertension. Once he was rehydrated, blood pressure ran 150-160/90 on amlodipine alone. Lisinopril was restarted on 18 Nov and increased 10 → 20 mg daily. Hydrochlorothiazide stays on hold until his primary-care doctor has rechecked kidney function.
+        4. Possible underlying COPD, given a 30 pack-year smoking history and the hyperinflation on imaging. He has never had spirometry; outpatient testing has been requested. He wants to stop smoking and a nicotine patch was started.
+        5. Sleep. He slept poorly on the ward. Melatonin at bedtime when needed helped and is continued.
+
+        PAST MEDICAL HISTORY
+        Hypertension (since 2014). Hyperlipidemia. No surgery.
+
+        FAMILY HISTORY
+        Mother: T2DM. Brother: atrial fibrillation.
+
+        SOCIAL HISTORY
+        Retired bus driver, lives with his wife. Smokes about 15 cigarettes a day. No alcohol.
+
+        ALLERGIES
+        NKDA.
+
+        DISCHARGE MEDICATION RECONCILIATION
+        CONTINUE (no change)
+          - amlodipine 5 mg PO daily
+          - atorvastatin 40 mg PO QHS
+        CHANGE
+          - lisinopril increased 10 → 20 mg PO daily
+        NEW
+          - amoxicillin 1 g PO q8h for 4 more days
+          - doxycycline 100 mg PO BID for 4 more days
+          - acetaminophen 650 mg PO q6h PRN fever or pain
+          - nicotine 14 mg TD daily (patch)
+          - melatonin 3 mg PO QHS PRN insomnia
+        HOLD (do not take until told to restart)
+          - hydrochlorothiazide 25 mg PO daily
+        STOP
+          - ibuprofen 400 mg PO q8h PRN (no NSAIDs after the kidney injury)
+
+        FOLLOW-UP
+        Primary care, Dr. L. Moreau, in one week with a basic metabolic panel; decision on restarting hydrochlorothiazide.
+        Outpatient spirometry in 6 to 8 weeks.
+        Chest X-ray in 6 weeks to confirm that the consolidation has cleared.
+
+        CONDITION AT DISCHARGE
+        Stable, walking independently, SpO2 96% on room air.
+
+        Dictated by Dr. N. Achebe, 19 Nov 2026.
+    output_schema:
+      type: object
+      properties:
+        admission_date: { type: string, format: date }
+        discharge_date: { type: string, format: date }
+        medications:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              name: { type: string, minLength: 1 }
+              dose_value: { type: number, exclusiveMinimum: 0 }
+              dose_unit: { type: string, enum: [mg, g, mcg, units, ml] }
+              route: { type: string, enum: [oral, intravenous, subcutaneous, inhaled, transdermal] }
+              frequency: { type: string, enum: [daily, bid, tid, qhs, q4h, q6h, q8h, q12h] }
+              prn: { type: boolean }
+              status: { type: string, enum: [continued, changed, new, held, discontinued] }
+              duration_days: { type: integer, minimum: 1, maximum: 365 }
+            required: [name, dose_value, dose_unit, route, frequency, prn, status]
+            additionalProperties: false
+        allergies:
+          type: array
+          items: { type: string, minLength: 1 }
+        diagnoses:
+          type: array
+          items:
+            type: object
+            properties:
+              condition:
+                type: string
+                enum: [community_acquired_pneumonia, pulmonary_embolism, acute_kidney_injury,
+                       chronic_kidney_disease, copd, asthma, hypertension, hyperlipidemia,
+                       heart_failure, atrial_fibrillation, myocardial_infarction, type_2_diabetes]
+              certainty: { type: string, enum: [confirmed, suspected, ruled_out] }
+              subject: { type: string, enum: [patient, family_member] }
+            required: [condition, certainty, subject]
+            additionalProperties: false
+      required: [admission_date, discharge_date, medications, allergies, diagnoses]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            admission_date: "2026-11-16"
+            discharge_date: "2026-11-19"
+            medications:
+              - { name: amlodipine, dose_value: 5, dose_unit: mg, route: oral, frequency: daily, prn: false, status: continued }
+              - { name: atorvastatin, dose_value: 40, dose_unit: mg, route: oral, frequency: qhs, prn: false, status: continued }
+              - { name: lisinopril, dose_value: 20, dose_unit: mg, route: oral, frequency: daily, prn: false, status: changed }
+              - { name: amoxicillin, dose_value: 1, dose_unit: g, route: oral, frequency: q8h, prn: false, status: new, duration_days: 4 }
+              - { name: doxycycline, dose_value: 100, dose_unit: mg, route: oral, frequency: bid, prn: false, status: new, duration_days: 4 }
+              - { name: acetaminophen, dose_value: 650, dose_unit: mg, route: oral, frequency: q6h, prn: true, status: new }
+              - { name: nicotine, dose_value: 14, dose_unit: mg, route: transdermal, frequency: daily, prn: false, status: new }
+              - { name: melatonin, dose_value: 3, dose_unit: mg, route: oral, frequency: qhs, prn: true, status: new }
+              - { name: hydrochlorothiazide, dose_value: 25, dose_unit: mg, route: oral, frequency: daily, prn: false, status: held }
+              - { name: ibuprofen, dose_value: 400, dose_unit: mg, route: oral, frequency: q8h, prn: true, status: discontinued }
+            allergies: []
+            diagnoses:
+              - { condition: community_acquired_pneumonia, certainty: confirmed, subject: patient }
+              - { condition: acute_kidney_injury, certainty: confirmed, subject: patient }
+              - { condition: hypertension, certainty: confirmed, subject: patient }
+              - { condition: hyperlipidemia, certainty: confirmed, subject: patient }
+              - { condition: pulmonary_embolism, certainty: ruled_out, subject: patient }
+              - { condition: copd, certainty: suspected, subject: patient }
+              - { condition: type_2_diabetes, certainty: confirmed, subject: family_member }
+              - { condition: atrial_fibrillation, certainty: confirmed, subject: family_member }
+          rules: &clinical_rules
+            - { path: "$.medications", match: unordered, key: name }
+            - { path: "$.medications[*].dose_value", match: number, abs_tol: 0.0001 }
+            - { path: "$.diagnoses", match: unordered, key: condition }
+    metadata:
+      traps: &clinical_traps
+        - { field: medications, trap: "Ceftriaxone and azithromycin were given only in hospital and are not in the reconciliation section." }
+        - { field: "medications[].dose_value", trap: "'lisinopril increased 10 → 20 mg': the current dose is 20, not 10." }
+        - { field: "medications[].dose_unit", trap: "Amoxicillin is written as 1 g and must not be converted to 1000 mg." }
+        - { field: "medications[].frequency", trap: "BID, QHS, q6h and q8h all occur; q8h must not become tid, and QHS together with PRN is qhs plus prn true." }
+        - { field: "medications[].status", trap: "A held drug (hydrochlorothiazide) and a stopped drug (ibuprofen) stay in the list with their own status; lisinopril was withheld and restarted in the narrative but stands under CHANGE." }
+        - { field: "medications[].duration_days", trap: "Only the two antibiotics carry a duration; the follow-up intervals in weeks are not durations." }
+        - { field: allergies, trap: "'NKDA' is an empty list, not an allergy named NKDA or 'none'." }
+        - { field: diagnoses, trap: "'Denies chest pain' is a negated symptom, and 'no history of heart failure or asthma' is a denial without testing: none of them is listed." }
+        - { field: "diagnoses[].certainty", trap: "'r/o PE' followed by a negative CT angiogram is ruled_out; 'possible underlying COPD' is suspected; the resolved kidney injury is confirmed." }
+        - { field: "diagnoses[].subject", trap: "'Mother: T2DM' and the brother's atrial fibrillation are family history, not the patient's conditions." }
+
+  - id: clinical-note-meds/portable
+    family: clinical-note-meds
+    variant: portable
+    kind: task
+    description: >-
+      Same discharge summary with every property required, `duration_days` nullable and the
+      dose and duration bounds restated in descriptions; hunts for the same clinical traps plus
+      an invented duration where the list gives none.
+    tags: ["task:extraction", "path:output", "feature:nullable", "feature:format",
+           "feature:enum", "feature:nested"]
+    request:
+      max_output_tokens: 16000
+    input: *clinical_input
+    output_schema:
+      type: object
+      properties:
+        admission_date: { type: string, format: date }
+        discharge_date: { type: string, format: date }
+        medications:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              name: { type: string, description: "Never empty." }
+              dose_value: { type: number, description: "Greater than 0." }
+              dose_unit: { type: string, enum: [mg, g, mcg, units, ml] }
+              route: { type: string, enum: [oral, intravenous, subcutaneous, inhaled, transdermal] }
+              frequency: { type: string, enum: [daily, bid, tid, qhs, q4h, q6h, q8h, q12h] }
+              prn: { type: boolean }
+              status: { type: string, enum: [continued, changed, new, held, discontinued] }
+              duration_days:
+                type: [integer, "null"]
+                description: "Between 1 and 365; null when the entry gives no number of days."
+            required: [name, dose_value, dose_unit, route, frequency, prn, status, duration_days]
+            additionalProperties: false
+        allergies:
+          type: array
+          items: { type: string, description: "Never empty." }
+        diagnoses:
+          type: array
+          items:
+            type: object
+            properties:
+              condition:
+                type: string
+                enum: [community_acquired_pneumonia, pulmonary_embolism, acute_kidney_injury,
+                       chronic_kidney_disease, copd, asthma, hypertension, hyperlipidemia,
+                       heart_failure, atrial_fibrillation, myocardial_infarction, type_2_diabetes]
+              certainty: { type: string, enum: [confirmed, suspected, ruled_out] }
+              subject: { type: string, enum: [patient, family_member] }
+            required: [condition, certainty, subject]
+            additionalProperties: false
+      required: [admission_date, discharge_date, medications, allergies, diagnoses]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            medications:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { minLength: 1 }
+                  dose_value: { exclusiveMinimum: 0 }
+                  duration_days: { minimum: 1, maximum: 365 }
+            allergies:
+              type: array
+              items: { minLength: 1 }
+      checks:
+        - type: fields
+          expected:
+            admission_date: "2026-11-16"
+            discharge_date: "2026-11-19"
+            medications:
+              - { name: amlodipine, dose_value: 5, dose_unit: mg, route: oral, frequency: daily, prn: false, status: continued, duration_days: null }
+              - { name: atorvastatin, dose_value: 40, dose_unit: mg, route: oral, frequency: qhs, prn: false, status: continued, duration_days: null }
+              - { name: lisinopril, dose_value: 20, dose_unit: mg, route: oral, frequency: daily, prn: false, status: changed, duration_days: null }
+              - { name: amoxicillin, dose_value: 1, dose_unit: g, route: oral, frequency: q8h, prn: false, status: new, duration_days: 4 }
+              - { name: doxycycline, dose_value: 100, dose_unit: mg, route: oral, frequency: bid, prn: false, status: new, duration_days: 4 }
+              - { name: acetaminophen, dose_value: 650, dose_unit: mg, route: oral, frequency: q6h, prn: true, status: new, duration_days: null }
+              - { name: nicotine, dose_value: 14, dose_unit: mg, route: transdermal, frequency: daily, prn: false, status: new, duration_days: null }
+              - { name: melatonin, dose_value: 3, dose_unit: mg, route: oral, frequency: qhs, prn: true, status: new, duration_days: null }
+              - { name: hydrochlorothiazide, dose_value: 25, dose_unit: mg, route: oral, frequency: daily, prn: false, status: held, duration_days: null }
+              - { name: ibuprofen, dose_value: 400, dose_unit: mg, route: oral, frequency: q8h, prn: true, status: discontinued, duration_days: null }
+            allergies: []
+            diagnoses:
+              - { condition: community_acquired_pneumonia, certainty: confirmed, subject: patient }
+              - { condition: acute_kidney_injury, certainty: confirmed, subject: patient }
+              - { condition: hypertension, certainty: confirmed, subject: patient }
+              - { condition: hyperlipidemia, certainty: confirmed, subject: patient }
+              - { condition: pulmonary_embolism, certainty: ruled_out, subject: patient }
+              - { condition: copd, certainty: suspected, subject: patient }
+              - { condition: type_2_diabetes, certainty: confirmed, subject: family_member }
+              - { condition: atrial_fibrillation, certainty: confirmed, subject: family_member }
+          rules: *clinical_rules
+    metadata:
+      traps: *clinical_traps
+
+
+  # ======================================================================
+  # insurance-claim-fnol: call-handler notes for a motor claim
+  # ======================================================================
+  - id: insurance-claim-fnol/canonical
+    family: insurance-claim-fnol
+    variant: canonical
+    kind: task
+    description: >-
+      Builds a first-notice-of-loss record from call-handler notes, hunting for a relative loss
+      date resolved against the wrong day, a NATO-spelled policy number, a partial plate stored
+      as a full one, a spoken range collapsed to a midpoint and an invented police report
+      number; schema as a developer writes it.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:optional",
+           "feature:pattern", "feature:format", "feature:numeric-bounds", "feature:enum",
+           "feature:nested", "feature:array-bounds", "feature:string-length"]
+    input: &fnol_input
+      system: |-
+        You turn call-handler notes into a first-notice-of-loss (FNOL) record for a motor insurer.
+
+        Context
+        - The contact centre is in Chicago. Local time there is UTC-06:00 on the day of the call. Dates in the notes are written MM/DD/YYYY.
+        - Abbreviations: PH = policyholder, IV = insured vehicle, TP = third party, CPD = Chicago Police Department.
+
+        Rules
+        - `policy_number`: two letters, a dash, three digits, one letter, three digits, for example `AB-123C456`. When the notes spell it with the NATO alphabet, convert it; "niner" is 9.
+        - `reported_at`: the time the call was received, written `YYYY-MM-DDTHH:MM:SS-06:00` with seconds `00`.
+        - `loss_date`: the day the incident happened, `YYYY-MM-DD`. Resolve a relative day against the date of the call; "last <weekday>" is the most recent such day before the call.
+        - `loss_type`: the cause of the incident, not the list of damaged parts.
+        - `vehicles`: one entry for the insured vehicle (`insured`) and one for each other vehicle involved (`third_party`). `plate` holds a complete registration only, in upper case without spaces. When only part of a registration is known, put the known characters in `plate_partial` (upper case, no spaces) and give no `plate`.
+        - `injuries_reported`: true if the notes mention any injury or physical complaint of anyone involved, even one that appeared after the incident.
+        - `police_attended`: true if police came to the scene.
+        - `police_report_number`: only if the notes contain the number itself.
+        - `estimated_damage`: the repair cost of the insured vehicle in whole US dollars. A spoken range becomes `min` and `max` ("a grand" is 1,000 dollars); a single figure becomes `min` equal to `max`. Never use a midpoint. It is absent when the notes give no repair figure.
+        - `drivable`: whether the insured vehicle can still be driven.
+        - Absent values: when the notes do not give a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Arrays may be in any order.
+      prompt: |-
+        LAKESHORE MUTUAL · CLAIMS CONTACT CENTRE, CHICAGO
+        FNOL call notes (auto)
+
+        Call received: Tue 11/24/2026 09:42 CT
+        Handler: R. Odum
+        Caller: Denise Abara (named insured), callback 312-555-0148
+
+        09:42  PH calling to report an accident. ID verified (DOB + ZIP).
+        09:43  Policy no.: PH read it off her card, I read it back phonetically and she confirmed: "Mike Tango, dash, four four seven, Kilo, niner two one". Auto policy, renewed 11/01/2026, in force.
+        09:45  What happened: last Friday, about 5:15 pm, PH was stopped at a red light on W Fullerton Ave at N Western Ave when a white pickup ran into the back of her car. Other driver got out, said he "looked down for a second", then drove off before police arrived. No details exchanged.
+        09:47  Vehicles: IV is the 2022 Kestrel Arrow hatchback on the policy, IL plate DK4 8713. TP pickup: PH only caught the start of the plate, "HX7", before it turned the corner. Thinks it was an IL plate too. No make or model.
+        09:49  Damage to IV: rear bumper pushed in, trunk lid will not latch, rear glass cracked. Car still drives and she has been using it. Her brother-in-law runs a body shop, looked at it Saturday and reckoned "three to four grand" to put right. Nothing in writing yet; shop appointment this Friday 11/27.
+        09:51  Injuries: PH first said nobody was hurt at the scene. Asked again per script: her passenger (sister, Ngozi Abara) woke up Saturday with a stiff neck, went to urgent care and was told it is a soft-tissue strain. PH herself is fine.
+        09:53  Police: PH called 911 from the scene. A CPD officer came and took her statement. He said the report number would be texted to her in a few days; nothing received so far. PH will call back when she has it.
+        09:55  Advised: claim is set up, an adjuster will call within 1 business day, keep all receipts, upload photos in the app. Collision deductible is $500. Rental cover applies, up to 30 days.
+        09:57  Call ended.
+    output_schema:
+      type: object
+      properties:
+        policy_number: { type: string, pattern: "^[A-Z]{2}-[0-9]{3}[A-Z][0-9]{3}$" }
+        loss_date: { type: string, format: date }
+        reported_at: { type: string, format: date-time }
+        loss_type:
+          type: string
+          enum: [collision, theft, vandalism, weather, fire, glass_only, animal, other]
+        vehicles:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            type: object
+            properties:
+              role: { type: string, enum: [insured, third_party] }
+              plate: { type: string, pattern: "^[A-Z0-9]{5,8}$" }
+              plate_partial: { type: string, pattern: "^[A-Z0-9]{1,7}$" }
+            required: [role]
+            additionalProperties: false
+        injuries_reported: { type: boolean }
+        police_attended: { type: boolean }
+        police_report_number: { type: string, minLength: 1 }
+        estimated_damage:
+          type: object
+          properties:
+            min: { type: integer, minimum: 0 }
+            max: { type: integer, minimum: 0 }
+          required: [min, max]
+          additionalProperties: false
+        drivable: { type: boolean }
+      required: [policy_number, loss_date, reported_at, loss_type, vehicles, injuries_reported, police_attended]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            policy_number: "MT-447K921"
+            loss_date: "2026-11-20"
+            reported_at: "2026-11-24T09:42:00-06:00"
+            loss_type: collision
+            vehicles:
+              - { role: insured, plate: "DK48713" }
+              - { role: third_party, plate_partial: "HX7" }
+            injuries_reported: true
+            police_attended: true
+            estimated_damage: { min: 3000, max: 4000 }
+            drivable: true
+          rules: &fnol_rules
+            - { path: "$.vehicles", match: unordered, key: role }
+    metadata:
+      traps: &fnol_traps
+        - { field: policy_number, trap: "Spelled in the NATO alphabet with 'niner' and a spoken 'dash': Mike Tango, dash, four four seven, Kilo, niner two one." }
+        - { field: loss_date, trap: "'Last Friday' is relative to the call on Tuesday 24 November, so 20 November; the renewal date 11/01 and the shop appointment 'this Friday 11/27' are other dates." }
+        - { field: reported_at, trap: "Local Chicago time with the -06:00 offset, from a header written MM/DD/YYYY with 'CT'." }
+        - { field: loss_type, trap: "Cracked rear glass is damage from the collision, not a glass_only claim." }
+        - { field: "vehicles[].plate", trap: "The insured plate is written with a space; only 'HX7' of the third-party plate is known and belongs in plate_partial." }
+        - { field: injuries_reported, trap: "'Nobody was hurt at the scene' is followed by a passenger's neck strain the next day." }
+        - { field: police_report_number, trap: "The officer promised a report number that has not arrived: the field is absent, not a placeholder." }
+        - { field: estimated_damage, trap: "'Three to four grand' is the range 3000-4000, not 3500; the $500 deductible is not a damage figure." }
+
+  - id: insurance-claim-fnol/portable
+    family: insurance-claim-fnol
+    variant: portable
+    kind: task
+    description: >-
+      Same call notes with every property required and absent values as null (plate, partial
+      plate, police report number, damage estimate); hunts for a placeholder string where null
+      belongs and for the same date, plate and range traps.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:nullable",
+           "feature:anyOf", "feature:pattern", "feature:format", "feature:enum", "feature:nested"]
+    input: *fnol_input
+    output_schema:
+      type: object
+      properties:
+        policy_number: { type: string, pattern: "^[A-Z]{2}-[0-9]{3}[A-Z][0-9]{3}$" }
+        loss_date: { type: string, format: date }
+        reported_at: { type: string, format: date-time }
+        loss_type:
+          type: string
+          enum: [collision, theft, vandalism, weather, fire, glass_only, animal, other]
+        vehicles:
+          type: array
+          minItems: 1
+          description: "At most 6 vehicles."
+          items:
+            type: object
+            properties:
+              role: { type: string, enum: [insured, third_party] }
+              plate:
+                type: [string, "null"]
+                pattern: "^[A-Z0-9]{5,8}$"
+                description: "Complete registration; null when it is unknown or only partly known."
+              plate_partial:
+                type: [string, "null"]
+                pattern: "^[A-Z0-9]{1,7}$"
+                description: "Known characters of a partly known registration; otherwise null."
+            required: [role, plate, plate_partial]
+            additionalProperties: false
+        injuries_reported: { type: boolean }
+        police_attended: { type: boolean }
+        police_report_number:
+          type: [string, "null"]
+          description: "The report number itself, never empty; null when the notes do not contain it."
+        estimated_damage:
+          anyOf:
+            - type: object
+              properties:
+                min: { type: integer, description: "Whole US dollars, 0 or more." }
+                max: { type: integer, description: "Whole US dollars, 0 or more." }
+              required: [min, max]
+              additionalProperties: false
+            - { type: "null" }
+        drivable: { type: [boolean, "null"] }
+      required: [policy_number, loss_date, reported_at, loss_type, vehicles, injuries_reported,
+                 police_attended, police_report_number, estimated_damage, drivable]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            vehicles: { type: array, maxItems: 6 }
+            police_report_number: { minLength: 1 }
+            estimated_damage:
+              properties:
+                min: { minimum: 0 }
+                max: { minimum: 0 }
+      checks:
+        - type: fields
+          expected:
+            policy_number: "MT-447K921"
+            loss_date: "2026-11-20"
+            reported_at: "2026-11-24T09:42:00-06:00"
+            loss_type: collision
+            vehicles:
+              - { role: insured, plate: "DK48713", plate_partial: null }
+              - { role: third_party, plate: null, plate_partial: "HX7" }
+            injuries_reported: true
+            police_attended: true
+            police_report_number: null
+            estimated_damage: { min: 3000, max: 4000 }
+            drivable: true
+          rules: *fnol_rules
+    metadata:
+      traps: *fnol_traps
+
+
+  # ======================================================================
+  # email-thread-state: six messages, the state at the end
+  # ======================================================================
+  - id: email-thread-state/canonical
+    family: email-thread-state
+    variant: canonical
+    kind: task
+    description: >-
+      Reads a six-message thread with quoted history and reports the state at its end, hunting
+      for a meeting time taken from an earlier proposal, relative dates resolved against today
+      instead of the message, one person listed twice, a withdrawn commitment kept as an
+      action and a day-first date read month-first; schema as a developer writes it.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:optional",
+           "feature:anyOf", "feature:nullable", "feature:format", "feature:enum",
+           "feature:nested", "feature:array-bounds"]
+    input: &email_input
+      system: |-
+        You maintain the state of project email threads for a coordination tool. Read the thread in the user message and report its state after the last message.
+
+        Rules
+        - Today is Tuesday 10 November 2026. Resolve a weekday expression ("next Tuesday", "Wednesday", "by Friday") against the Date header of the message that contains it, never against today: it means the first such day after that message's date. An expression that builds on the current proposal ("same time", "a day later") is relative to the meeting time proposed so far.
+        - Dates in mail headers and in forwarded messages of this company are day first (DD/MM/YYYY).
+        - `participants`: every person who wrote a message in the thread, including a message that only appears as a forwarded block. People who are only addressed, and group mailboxes, are not participants. List each person once: `name` is the full name from that person's first From line, `emails` is every address that person wrote from, in lower case.
+        - `agreed_meeting`: the meeting time that stands at the end of the thread, or null if none is agreed. Meetings are scheduled in Berlin time; Europe/Berlin is UTC+01:00 throughout November 2026. `start` is written `YYYY-MM-DDTHH:MM:SS+01:00` and `timezone` is the IANA name `Europe/Berlin`.
+        - `action_items`: one entry for every commitment ("I will ...") that is still open at the end of the thread. A commitment that was withdrawn or that someone declared unnecessary is not listed. Any other commitment is open unless a later message says it has been done. `owner_email` is the first address that person used in the thread. `due` is `YYYY-MM-DD` and is given only when the person named a deadline. `topic` is one of: `calendar_invite` (sending a meeting invitation), `runbook` (the cutover runbook), `test_data` (test data sets), `staging_access` (access rights to the staging environment), `other`.
+        - `decision`: the cutover approach decided by the end of the thread: `phased_cutover`, `big_bang_cutover`, or `undecided`.
+        - Absent values: when the thread does not give a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Arrays may be in any order.
+      prompt: |-
+        Thread export: "Warehouse cutover: kickoff call". 6 messages, oldest first. Each message is shown as its sender's mail client sent it, including quoted history.
+
+        === Message 1 of 6 ===
+        From: Priya Raman <priya.raman@example.com>
+        To: Jonas Weber <jonas.weber@example.com>; Aiko Tanaka <aiko.tanaka@example.com>
+        Cc: cutover-pmo@example.com
+        Date: Thu, 5 Nov 2026 16:12 +0100
+        Subject: Warehouse cutover: kickoff call
+
+        Hi both,
+
+        We need a kickoff for the warehouse cutover. Can you do next Tuesday at 15:00 Berlin time? One hour should be enough.
+
+        On approach I am leaning towards big-bang (one weekend, everything moves), but I want to hear the case for phased before we commit.
+
+        Priya
+
+        === Message 2 of 6 ===
+        From: Jonas Weber <jonas.weber@example.com>
+        To: Priya Raman <priya.raman@example.com>; Aiko Tanaka <aiko.tanaka@example.com>
+        Cc: cutover-pmo@example.com
+        Date: Fri, 6 Nov 2026 08:47 +0100
+        Subject: RE: Warehouse cutover: kickoff call
+
+        Tuesday I am on site in Rotterdam all day. Wednesday, same time, works for me.
+
+        I will ask IT for staging access for the three of us so that we can walk through the runbook live.
+
+        Jonas
+
+        > -----Original Message-----
+        > From: Priya Raman
+        > Sent: Thursday, 5 November 2026 16:12
+        > Subject: Warehouse cutover: kickoff call
+        >
+        > We need a kickoff for the warehouse cutover. Can you do next Tuesday at 15:00 Berlin time? One hour should be enough.
+        > On approach I am leaning towards big-bang (one weekend, everything moves), but I want to hear the case for phased before we commit.
+
+        === Message 3 of 6 ===
+        From: Aiko Tanaka <aiko.tanaka@example.com>
+        To: Priya Raman <priya.raman@example.com>; Jonas Weber <jonas.weber@example.com>
+        Cc: cutover-pmo@example.com
+        Date: Fri, 6 Nov 2026 18:30 +0900
+        Subject: Re: Warehouse cutover: kickoff call
+
+        Wednesday is fine for me too (it is 23:00 here in Tokyo, I will manage).
+
+        Jonas, no need to chase IT: all three of us have had staging access since Monday, I checked this morning.
+
+        One problem though. See Luis's note below: staging is frozen through Wednesday.
+
+        Aiko
+
+        ---------- Forwarded message ----------
+        From: Luis Ortega <luis.ortega@example.com>
+        Date: 04/11/2026 17:05
+        Subject: Staging freeze for the storage migration
+        To: Aiko Tanaka <aiko.tanaka@example.com>
+
+        Aiko, heads-up: staging is frozen from 09/11/2026 to 11/11/2026 inclusive for the storage migration. Nothing can be deployed or demoed there on those days. Back to normal on 12/11/2026.
+
+        Luis
+
+        > On Fri, 6 Nov 2026 at 08:47, Jonas Weber wrote:
+        > Tuesday I am on site in Rotterdam all day. Wednesday, same time, works for me.
+        > I will ask IT for staging access for the three of us so that we can walk through the runbook live.
+        >
+        >> We need a kickoff for the warehouse cutover. Can you do next Tuesday at 15:00 Berlin time? One hour should be enough.
+        >> On approach I am leaning towards big-bang (one weekend, everything moves), but I want to hear the case for phased before we commit.
+
+        === Message 4 of 6 ===
+        From: Priya Raman <priya.raman@example.com>
+        To: Aiko Tanaka <aiko.tanaka@example.com>; Jonas Weber <jonas.weber@example.com>
+        Cc: cutover-pmo@example.com
+        Date: Mon, 9 Nov 2026 09:20 +0100
+        Subject: Re: Warehouse cutover: kickoff call
+
+        Thanks Aiko. There is no point meeting while staging is frozen, so let's push it: same time, a day later. I will send the invite.
+
+        Also: I have now read both write-ups and talked to the warehouse leads. Decision: we go phased, site by site. Big-bang is off the table.
+
+        Priya
+
+        > On Fri, 6 Nov 2026 at 18:30 +0900, Aiko Tanaka wrote:
+        > Wednesday is fine for me too (it is 23:00 here in Tokyo, I will manage).
+        > Jonas, no need to chase IT: all three of us have had staging access since Monday, I checked this morning.
+        > One problem though. See Luis's note below: staging is frozen through Wednesday.
+
+        === Message 5 of 6 ===
+        From: J. Weber <jweber@mail.example.com>
+        To: Priya Raman <priya.raman@example.com>; Aiko Tanaka <aiko.tanaka@example.com>
+        Date: Mon, 9 Nov 2026 12:02 +0100
+        Subject: Re: Warehouse cutover: kickoff call
+
+        Works for me, and phased is the right call.
+
+        I will send you both the cutover runbook draft by Wednesday, so you can read it before we meet.
+
+        Jonas
+        (sent from my private account, the VPN on my phone is down again)
+
+        > On Mon, 9 Nov 2026 at 09:20, Priya Raman wrote:
+        > Thanks Aiko. There is no point meeting while staging is frozen, so let's push it: same time, a day later. I will send the invite.
+        > Also: I have now read both write-ups and talked to the warehouse leads. Decision: we go phased, site by site. Big-bang is off the table.
+
+        === Message 6 of 6 ===
+        From: Aiko Tanaka <aiko.tanaka@example.com>
+        To: Priya Raman <priya.raman@example.com>; Jonas Weber <jonas.weber@example.com>
+        Cc: cutover-pmo@example.com
+        Date: Tue, 10 Nov 2026 09:15 +0900
+        Subject: Re: Warehouse cutover: kickoff call
+
+        Confirmed from my side, see you then.
+
+        I will refresh the test data set on staging once the freeze lifts. You will have it by Friday.
+
+        Aiko
+
+        > On Mon, 9 Nov 2026 at 12:02, J. Weber wrote:
+        > Works for me, and phased is the right call.
+        > I will send you both the cutover runbook draft by Wednesday, so you can read it before we meet.
+    output_schema:
+      type: object
+      properties:
+        participants:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              emails:
+                type: array
+                minItems: 1
+                uniqueItems: true
+                items: { type: string, format: email }
+            required: [name, emails]
+            additionalProperties: false
+        agreed_meeting:
+          anyOf:
+            - type: object
+              properties:
+                start: { type: string, format: date-time }
+                timezone: { type: string }
+              required: [start, timezone]
+              additionalProperties: false
+            - { type: "null" }
+        action_items:
+          type: array
+          items:
+            type: object
+            properties:
+              owner_email: { type: string, format: email }
+              topic: { type: string, enum: [calendar_invite, runbook, test_data, staging_access, other] }
+              due: { type: string, format: date }
+            required: [owner_email, topic]
+            additionalProperties: false
+        decision: { type: string, enum: [phased_cutover, big_bang_cutover, undecided] }
+      required: [participants, agreed_meeting, action_items, decision]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            participants:
+              - { name: Priya Raman, emails: [priya.raman@example.com] }
+              - { name: Jonas Weber, emails: [jonas.weber@example.com, jweber@mail.example.com] }
+              - { name: Aiko Tanaka, emails: [aiko.tanaka@example.com] }
+              - { name: Luis Ortega, emails: [luis.ortega@example.com] }
+            agreed_meeting: { start: "2026-11-12T15:00:00+01:00", timezone: Europe/Berlin }
+            action_items:
+              - { owner_email: priya.raman@example.com, topic: calendar_invite }
+              - { owner_email: jonas.weber@example.com, topic: runbook, due: "2026-11-11" }
+              - { owner_email: aiko.tanaka@example.com, topic: test_data, due: "2026-11-13" }
+            decision: phased_cutover
+          rules: &email_rules
+            - { path: "$.participants", match: unordered, key: name }
+            - { path: "$.participants[*].emails", match: unordered }
+            - { path: "$.action_items", match: unordered, key: owner_email }
+    metadata:
+      traps: &email_traps
+        - { field: agreed_meeting, trap: "Moved twice: 'next Tuesday at 15:00' (written Thu 5 Nov), then 'Wednesday, same time', then 'same time, a day later'. The last message only says 'see you then'." }
+        - { field: agreed_meeting, trap: "Every reply quotes the earlier proposals, and today (10 Nov) is itself a Tuesday, so 'next Tuesday' resolved against today gives the wrong week." }
+        - { field: agreed_meeting, trap: "A participant mentions 23:00 Tokyo time and sends with a +0900 header; the meeting is 15:00 Berlin time." }
+        - { field: participants, trap: "Jonas Weber writes once as 'J. Weber' from a second address and must be one participant with two addresses." }
+        - { field: participants, trap: "Luis Ortega appears only as the author of a forwarded block; the Cc'd group mailbox is not a participant." }
+        - { field: "action_items", trap: "Jonas's offer to request staging access was declared unnecessary in the next message and is not an open action." }
+        - { field: "action_items[].due", trap: "'By Wednesday' and 'by Friday' are relative to their own messages (9 and 10 Nov); the invite has no deadline. The forwarded block writes dates day first (09/11/2026 is 9 November)." }
+        - { field: "action_items[].owner_email", trap: "Jonas makes his commitment from the second address; the owner is his first address." }
+        - { field: decision, trap: "The first message, quoted three times, leans towards big-bang; the decision in message 4 is phased." }
+
+  - id: email-thread-state/portable
+    family: email-thread-state
+    variant: portable
+    kind: task
+    description: >-
+      Same thread with every property required and `due` nullable; hunts for an invented
+      deadline on the action that has none, besides the meeting, participant and decision traps.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:nullable",
+           "feature:anyOf", "feature:format", "feature:enum", "feature:nested"]
+    input: *email_input
+    output_schema:
+      type: object
+      properties:
+        participants:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              emails:
+                type: array
+                minItems: 1
+                description: "No address appears twice."
+                items: { type: string, format: email }
+            required: [name, emails]
+            additionalProperties: false
+        agreed_meeting:
+          anyOf:
+            - type: object
+              properties:
+                start: { type: string, format: date-time }
+                timezone: { type: string }
+              required: [start, timezone]
+              additionalProperties: false
+            - { type: "null" }
+        action_items:
+          type: array
+          items:
+            type: object
+            properties:
+              owner_email: { type: string, format: email }
+              topic: { type: string, enum: [calendar_invite, runbook, test_data, staging_access, other] }
+              due:
+                type: [string, "null"]
+                format: date
+                description: "null when the person named no deadline."
+            required: [owner_email, topic, due]
+            additionalProperties: false
+        decision: { type: string, enum: [phased_cutover, big_bang_cutover, undecided] }
+      required: [participants, agreed_meeting, action_items, decision]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            participants:
+              type: array
+              items:
+                type: object
+                properties:
+                  emails: { type: array, uniqueItems: true }
+      checks:
+        - type: fields
+          expected:
+            participants:
+              - { name: Priya Raman, emails: [priya.raman@example.com] }
+              - { name: Jonas Weber, emails: [jonas.weber@example.com, jweber@mail.example.com] }
+              - { name: Aiko Tanaka, emails: [aiko.tanaka@example.com] }
+              - { name: Luis Ortega, emails: [luis.ortega@example.com] }
+            agreed_meeting: { start: "2026-11-12T15:00:00+01:00", timezone: Europe/Berlin }
+            action_items:
+              - { owner_email: priya.raman@example.com, topic: calendar_invite, due: null }
+              - { owner_email: jonas.weber@example.com, topic: runbook, due: "2026-11-11" }
+              - { owner_email: aiko.tanaka@example.com, topic: test_data, due: "2026-11-13" }
+            decision: phased_cutover
+          rules: *email_rules
+    metadata:
+      traps: *email_traps
+
+
+  # ======================================================================
+  # meeting-actions: speech-recognised transcript, five speakers
+  # ======================================================================
+  - id: meeting-actions/canonical
+    family: meeting-actions
+    variant: canonical
+    kind: task
+    description: >-
+      Extracts the standing action items and decisions from an 1,800-word meeting transcript,
+      hunting for retracted commitments kept alive, the first owner or first deadline of a
+      corrected item, a rota turned into a named owner, an unresolved "end of sprint" and
+      dependencies pointing the wrong way; schema as a developer writes it.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:optional",
+           "feature:nullable", "feature:enum", "feature:format", "feature:$ref",
+           "feature:nested", "feature:array-bounds", "feature:string-length"]
+    input: &meeting_input
+      system: |-
+        You extract action items and decisions from the transcript of a recurring engineering meeting. The transcript in the user message was produced by speech recognition: it has little punctuation, numbers are spelled out, and people correct themselves as they speak.
+
+        Rules
+        - The meeting took place on Monday 23 November 2026. Resolve relative dates against that day: "tomorrow" is the next day, a weekday name ("Wednesday", "Friday this week") is that day of the same week, and a named milestone ("end of sprint") is the date the meeting gives for it. Dates are written `YYYY-MM-DD`.
+        - Workstreams: `billing_migration` (moving invoicing to the new billing system), `mobile_release` (the 4.2 app release), `search_latency` (search performance), `data_pipeline` (the nightly analytics pipeline), `security_audit` (the external penetration test), `onboarding_flow` (the onboarding redesign).
+        - `action_items`: the commitments to do a piece of work that stand at the end of the meeting, at most one per workstream. A commitment that is withdrawn later in the meeting ("scratch that") is gone. When a commitment is handed to someone else, or its deadline is corrected, report the final owner and the final deadline. A workstream without a standing commitment has no entry. Work that is already done is not an action item.
+          - `task`: a few words that name the work.
+          - `owner`: the first name of the person responsible, as written in the speaker labels; null when the meeting gives the work to a role or a rota rather than to one named person.
+          - `due`: the deadline. It is absent when the meeting names no deadline for the work.
+          - `depends_on`: the workstreams whose action item has to be finished before this one can be done, as stated in the meeting; an empty list when none is stated.
+        - `decisions`: one entry for each workstream in which this meeting settled an open question (`decided`) or explicitly postponed settling one (`deferred`). When the meeting changes its mind, only the final outcome counts and it is still one entry. A choice that was made elsewhere and is only reported in this meeting is not a decision, and neither is handing out a task or agreeing a deadline. A workstream can have both an action item and a decision, even a deferred one.
+        - Absent values: when the transcript does not give a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Arrays may be in any order.
+      prompt: |-
+        Engineering weekly sync, Monday 23 November 2026. Automatic transcript; speaker names come from the meeting tool.
+
+        [00:02] Ingrid: okay let's get going, I think that's everyone. Wei can you hear us
+        [00:08] Wei: yep loud and clear
+        [00:10] Ingrid: good. so this is the Monday sync, we are one week into sprint forty two. reminder that the sprint ends Friday the fourth of December and the demo is that afternoon, so anything you want to show has to be in by then. and the demo is being recorded this time, so no live debugging please. usual order, billing first. Tomas
+        [00:35] Tomas: yeah so billing migration. the invoice export API is code complete as of Friday. it does the PDF and the CSV export now, and I ran it against last month's invoices, about eleven thousand of them, no diffs against the old system apart from two that turned out to be wrong in the old system. rounding on the VAT line. finance knows about those
+        [01:01] Ingrid: nice. how slow is it for the big accounts
+        [01:06] Tomas: the largest customer takes about forty seconds for a full month, which is fine because it runs as a background job and they get an email when it's ready
+        [01:18] Ingrid: okay. and the flaky test you mentioned last week
+        [01:23] Tomas: that was a timezone thing in the test fixture, not a real bug, it's fixed on the branch already. so the only thing left is getting it onto staging
+        [01:35] Ingrid: when
+        [01:37] Tomas: I'll have it deployed on staging by Wednesday. this Wednesday
+        [01:42] Ingrid: okay. so Tomas, export API on staging, Wednesday
+        [01:46] Tomas: one question though. the dual write period, are we running both billing systems side by side for two weeks or for four. because that changes how long I have to keep the old tables alive
+        [02:01] Ingrid: that one is not ours to decide. finance settled it at the steering group last Thursday, it's four weeks, I'm just passing it on
+        [02:11] Tomas: four, okay, good to know
+        [02:14] Ingrid: and the cutover weekend itself is unchanged, the twelfth and thirteenth of December. anything blocking you
+        [02:21] Tomas: no. Callum gave me the staging credentials last week
+        [02:26] Callum: yeah those are sorted
+        [02:29] Ingrid: good. mobile. Wei
+        [02:31] Wei: so four point two. we're feature complete except for the home screen widget which is, um, mostly done. I'd really like to keep the widget in four point two, it's the headline feature in the release notes and marketing has been teasing it for a month
+        [02:50] Ingrid: is it stable
+        [02:52] Wei: on the devices I've tried, yes. QA started on it this morning
+        [02:58] Ingrid: okay then keep it in, fine by me
+        [03:03] Wei: great. so the plan is, I submit the four point two build to both app stores by end of sprint. Apple review has been taking about two days lately so we won't be live in the stores for the demo, but we can show the release candidate on a phone
+        [03:23] Ingrid: by end of sprint, okay. how long does the full regression take these days
+        [03:30] Wei: about three hours on the device farm, and we run it twice, once per platform
+        [03:36] Ingrid: fine
+        [03:38] Wei: but, and this is for Tomas, I can't submit until the export API is on staging. the invoice screen talks to it and the regression suite for that screen just fails without it
+        [03:52] Tomas: Wednesday. you'll have it Wednesday
+        [03:55] Wei: then I'm fine. if that slips into next week I'm in trouble
+        [04:01] Ingrid: understood. so the mobile submission waits on the billing API. got it. search. who's talking, Farah or Callum
+        [04:09] Farah: I'll start. so search latency. p ninety five on product search is at nine hundred milliseconds, the target is three hundred. we looked at two ways out. one, add nodes to the search cluster. two, put a cache layer in front of it for the most common queries
+        [04:29] Callum: and I costed the nodes. four more nodes is roughly six thousand a month, and honestly it only buys us maybe thirty percent, because the slow part is long tail queries hitting cold shards and more nodes doesn't fix that
+        [04:45] Farah: whereas something like seventy percent of the traffic is the same two thousand queries. I built a cache prototype last week and on my laptop it gets p ninety five under two hundred fifty
+        [05:00] Ingrid: laptop numbers
+        [05:02] Farah: laptop numbers, yes, I know
+        [05:05] Ingrid: what's the downside of the cache
+        [05:08] Callum: invalidation mostly. when a price or a stock level changes we have to evict the entry. but we already publish price change events so that's wiring, not research. memory wise it's small, a couple of gigabytes
+        [05:23] Ingrid: how long do entries live if nothing changes
+        [05:27] Farah: ten minutes in the prototype. we can tune that, it's one setting
+        [05:33] Ingrid: and if the cache itself is down
+        [05:37] Farah: then requests fall through to the cluster and we're exactly where we are today, slow but working
+        [05:45] Ingrid: okay. I don't want to spend six thousand a month for thirty percent. decision, we go with the cache layer, no new nodes. but I want a real benchmark on real traffic before it goes anywhere near production
+        [06:01] Farah: I can run the benchmark on the staging cluster Thursday
+        [06:06] Ingrid: aren't you out Thursday
+        [06:09] Farah: oh. yes. I'm out Thursday and Friday, sorry, I forgot my own holiday
+        [06:15] Ingrid: Callum can you take the benchmark instead
+        [06:19] Callum: yeah I can take it, I already have Farah's replay script from last week
+        [06:25] Farah: thanks
+        [06:27] Callum: I'll have numbers Thursday. um, no, scratch that, Thursday I'm at the data centre all day. Friday. numbers by Friday this week
+        [06:36] Ingrid: Friday's fine. so the benchmark is with Callum now, not Farah, and it's Friday
+        [06:43] Callum: one catch. for a realistic replay I need yesterday's query logs, and that table is empty because the nightly pipeline fell over. so I can't start until the backfill has run
+        [06:56] Ingrid: which brings us to the pipeline. Farah
+        [07:00] Farah: yes. so the nightly analytics pipeline failed on Sunday night. the cause was the schema change on the orders table, a column got renamed and the loader didn't know about it. the fix has been merged since this morning, so tonight's run should be clean
+        [07:19] Ingrid: who noticed
+        [07:21] Farah: the revenue dashboard showed a gap for Sunday and finance pinged me at eight. I've put a banner on the dashboard so nobody panics
+        [07:31] Ingrid: and the day we lost
+        [07:34] Farah: the day we lost needs a backfill rerun. it takes about five hours, it's fully described in the runbook, anybody on the rota can do it. I'd do it myself but I've got the quarterly numbers to finish and then I'm out
+        [07:51] Ingrid: who's on call
+        [07:54] Callum: the rota switches tonight. from tomorrow it's either Dev or Marisol, I'd have to look it up, they swapped a shift
+        [08:03] Ingrid: fine, then it goes to whoever's on call tomorrow, it's a runbook job. but it has to happen tomorrow, not later in the week, because Callum needs those logs
+        [08:15] Callum: tomorrow works. if it's done by the evening I can start on Wednesday
+        [08:22] Tomas: should we have caught the rename before it hit the loader
+        [08:27] Farah: probably. the loader checks the column list before it starts now, that went in with this morning's fix, so this particular one can't bite us again
+        [08:38] Ingrid: good. security audit. Callum
+        [08:41] Callum: so the external pen test. scope is the public API, the mobile app and the admin console. we asked two vendors. Northgate Labs came back on Friday, thirty eight thousand, two testers for two weeks, and they could start in January. Redfern Security have not sent their quote yet. I've worked with Northgate before and I'd honestly just pick them today
+        [09:06] Ingrid: is the partner portal in scope
+        [09:09] Callum: no, it's being retired in the spring, both vendors were told to leave it out
+        [09:16] Ingrid: okay. on the vendor, I'd rather not pick with only one quote on the table. procurement will ask why
+        [09:25] Callum: Redfern will be more expensive, I'm fairly sure of that
+        [09:30] Ingrid: probably. still. we are not choosing the vendor today, park it until the second quote is in. I'll chase Redfern for their quote myself, I know their account manager
+        [09:42] Callum: okay. no rush from my side, it's a January start either way, and the report isn't due to the customer board until March
+        [09:52] Ingrid: so chasing the quote is with me. onboarding. Farah I think that's you as well
+        [09:59] Farah: yeah, small one. for the onboarding redesign, product wants to know where people drop off in the new flow. I can pull the funnel numbers by Wednesday before I go
+        [10:12] Ingrid: hang on. scratch that actually. marketing already pulled the funnel for the new flow, it's in Friday's deck, slide nine or ten. don't spend your time on it
+        [10:24] Farah: oh, even better. then nothing from me on onboarding
+        [10:28] Ingrid: nothing for anyone on onboarding this week as far as I can see, design is still doing the second round of mock ups
+        [10:38] Wei: sorry, can I jump back in. I just got a message from QA
+        [10:45] Ingrid: go
+        [10:46] Wei: the widget crashes on Android eleven and older. every time you resize it. that's something like a fifth of our Android users
+        [10:56] Ingrid: is that fixable this sprint
+        [10:59] Wei: honestly no. it's in how we render the preview, that part needs a rewrite. so scratch what I said earlier, I don't want to ship it like that
+        [11:11] Ingrid: okay. then decision, four point two ships without the widget, and the widget moves to four point three. does that change your submission date
+        [11:21] Wei: no, if anything it gets easier, the regression is shorter without it. still end of sprint, still waiting on Tomas
+        [11:30] Tomas: Wednesday
+        [11:32] Wei: I know, I know
+        [11:35] Ingrid: okay. anything else. holidays, visitors
+        [11:38] Farah: just to repeat, I'm out Thursday and Friday this week
+        [11:43] Tomas: and I'm out the Monday after the demo, the seventh
+        [11:48] Ingrid: noted. one more thing from me, we have a new starter next Monday, Sofia, backend. she'll sit with Tomas for the first two weeks, so Tomas expect a lot of questions
+        [12:01] Tomas: looking forward to it
+        [12:04] Ingrid: next sync is the same time next Monday. thanks everyone
+        [12:09] Wei: thanks, bye
+        [12:11] Tomas: bye
+    output_schema:
+      type: object
+      properties:
+        action_items:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              task: { type: string, minLength: 1, maxLength: 120 }
+              owner: { type: [string, "null"] }
+              due: { type: string, format: date }
+              depends_on:
+                type: array
+                uniqueItems: true
+                items: { $ref: "#/$defs/workstream" }
+            required: [workstream, task, owner, depends_on]
+            additionalProperties: false
+        decisions:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              status: { type: string, enum: [decided, deferred] }
+            required: [workstream, status]
+            additionalProperties: false
+      required: [action_items, decisions]
+      additionalProperties: false
+      $defs:
+        workstream:
+          type: string
+          enum: [billing_migration, mobile_release, search_latency, data_pipeline, security_audit, onboarding_flow]
+    grading:
+      checks:
+        - type: fields
+          expected:
+            action_items:
+              - { workstream: billing_migration, task: "Deploy the invoice export API to staging", owner: Tomas, due: "2026-11-25", depends_on: [] }
+              - { workstream: mobile_release, task: "Submit the 4.2 build to both app stores", owner: Wei, due: "2026-12-04", depends_on: [billing_migration] }
+              - { workstream: search_latency, task: "Benchmark the cache prototype on staging", owner: Callum, due: "2026-11-27", depends_on: [data_pipeline] }
+              - { workstream: data_pipeline, task: "Rerun the backfill for the lost day", owner: null, due: "2026-11-24", depends_on: [] }
+              - { workstream: security_audit, task: "Chase Redfern Security for their quote", owner: Ingrid, depends_on: [] }
+            decisions:
+              - { workstream: search_latency, status: decided }
+              - { workstream: mobile_release, status: decided }
+              - { workstream: security_audit, status: deferred }
+          rules: &meeting_rules
+            - { path: "$.action_items", match: unordered, key: workstream }
+            - { path: "$.action_items[*].task", match: ignore }
+            - { path: "$.action_items[*].owner", match: normalized }
+            # The data_pipeline item (index 3 of `expected`) has no named owner: null, compared exactly.
+            - { path: "$.action_items[3].owner", match: exact }
+            - { path: "$.action_items[*].depends_on", match: unordered }
+            - { path: "$.decisions", match: unordered, key: workstream }
+    metadata:
+      traps: &meeting_traps
+        - { field: action_items, trap: "Retraction: the offer to pull onboarding funnel numbers is withdrawn ('scratch that'), so onboarding_flow has no action item." }
+        - { field: "action_items[].owner", trap: "Reassignment: the search benchmark is first taken by Farah, then handed to Callum." }
+        - { field: "action_items[].owner", trap: "The backfill goes to 'whoever's on call tomorrow'; two possible names are mentioned but nobody is assigned, so the owner is null." }
+        - { field: "action_items[].due", trap: "'End of sprint' is only dated at the start of the meeting (Friday 4 December); 'Friday this week' for the benchmark is a different Friday (27 November)." }
+        - { field: "action_items[].due", trap: "The benchmark deadline is corrected from Thursday to Friday; the vendor quote has no deadline although January and March are mentioned." }
+        - { field: "action_items[].depends_on", trap: "Two dependencies, each stated once in passing: mobile submission waits on the billing API, the benchmark waits on the pipeline backfill. Neither runs the other way." }
+        - { field: decisions, trap: "The widget decision is reversed late in the meeting; it is one decided entry, not two. The four-week dual-write period was settled elsewhere and is only reported." }
+        - { field: "decisions[].status", trap: "'We are not choosing the vendor today, park it' is an explicit postponement: deferred." }
+
+  - id: meeting-actions/portable
+    family: meeting-actions
+    variant: portable
+    kind: task
+    description: >-
+      Same transcript with every property required, `due` nullable and array and length limits
+      restated in descriptions; hunts for an invented deadline on the item that has none and
+      for the retraction, reassignment and dependency traps.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:nullable",
+           "feature:enum", "feature:format", "feature:$ref", "feature:nested"]
+    input: *meeting_input
+    output_schema:
+      type: object
+      properties:
+        action_items:
+          type: array
+          description: "At most 6 entries, one per workstream."
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              task: { type: string, description: "Between 1 and 120 characters." }
+              owner: { type: [string, "null"] }
+              due:
+                type: [string, "null"]
+                format: date
+                description: "null when the meeting names no deadline."
+              depends_on:
+                type: array
+                description: "No workstream appears twice."
+                items: { $ref: "#/$defs/workstream" }
+            required: [workstream, task, owner, due, depends_on]
+            additionalProperties: false
+        decisions:
+          type: array
+          description: "At most 6 entries, one per workstream."
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              status: { type: string, enum: [decided, deferred] }
+            required: [workstream, status]
+            additionalProperties: false
+      required: [action_items, decisions]
+      additionalProperties: false
+      $defs:
+        workstream:
+          type: string
+          enum: [billing_migration, mobile_release, search_latency, data_pipeline, security_audit, onboarding_flow]
+    grading:
+      validate_against:
+        schema: &meeting_reference_schema
+          type: object
+          properties:
+            action_items:
+              type: array
+              maxItems: 6
+              items:
+                type: object
+                properties:
+                  task: { minLength: 1, maxLength: 120 }
+                  depends_on: { type: array, uniqueItems: true }
+            decisions:
+              type: array
+              maxItems: 6
+      checks:
+        - type: fields
+          expected:
+            action_items:
+              - { workstream: billing_migration, task: "Deploy the invoice export API to staging", owner: Tomas, due: "2026-11-25", depends_on: [] }
+              - { workstream: mobile_release, task: "Submit the 4.2 build to both app stores", owner: Wei, due: "2026-12-04", depends_on: [billing_migration] }
+              - { workstream: search_latency, task: "Benchmark the cache prototype on staging", owner: Callum, due: "2026-11-27", depends_on: [data_pipeline] }
+              - { workstream: data_pipeline, task: "Rerun the backfill for the lost day", owner: null, due: "2026-11-24", depends_on: [] }
+              - { workstream: security_audit, task: "Chase Redfern Security for their quote", owner: Ingrid, due: null, depends_on: [] }
+            decisions:
+              - { workstream: search_latency, status: decided }
+              - { workstream: mobile_release, status: decided }
+              - { workstream: security_audit, status: deferred }
+          rules: *meeting_rules
+    metadata:
+      traps: *meeting_traps
+
+  - id: meeting-actions/with-summary
+    family: meeting-actions
+    variant: with-summary
+    kind: task
+    description: >-
+      The portable schema plus a one-sentence `summary` on every decision, graded by a judge;
+      hunts for a summary that reports the reversed widget decision or invents an outcome,
+      while the deterministic checks stay the same.
+    tags: ["task:extraction", "task:generation", "path:output", "stress:missing-info",
+           "feature:nullable", "feature:enum", "feature:format", "feature:$ref", "feature:nested"]
+    input: *meeting_input
+    output_schema:
+      type: object
+      properties:
+        action_items:
+          type: array
+          description: "At most 6 entries, one per workstream."
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              task: { type: string, description: "Between 1 and 120 characters." }
+              owner: { type: [string, "null"] }
+              due:
+                type: [string, "null"]
+                format: date
+                description: "null when the meeting names no deadline."
+              depends_on:
+                type: array
+                description: "No workstream appears twice."
+                items: { $ref: "#/$defs/workstream" }
+            required: [workstream, task, owner, due, depends_on]
+            additionalProperties: false
+        decisions:
+          type: array
+          description: "At most 6 entries, one per workstream."
+          items:
+            type: object
+            properties:
+              workstream: { $ref: "#/$defs/workstream" }
+              status: { type: string, enum: [decided, deferred] }
+              summary:
+                type: string
+                description: "One sentence that states what the meeting finally settled, or what it postponed and until when, for this workstream."
+            required: [workstream, status, summary]
+            additionalProperties: false
+      required: [action_items, decisions]
+      additionalProperties: false
+      $defs:
+        workstream:
+          type: string
+          enum: [billing_migration, mobile_release, search_latency, data_pipeline, security_audit, onboarding_flow]
+    grading:
+      validate_against:
+        schema: *meeting_reference_schema
+      checks:
+        - type: fields
+          id: records
+          expected:
+            action_items:
+              - { workstream: billing_migration, task: "Deploy the invoice export API to staging", owner: Tomas, due: "2026-11-25", depends_on: [] }
+              - { workstream: mobile_release, task: "Submit the 4.2 build to both app stores", owner: Wei, due: "2026-12-04", depends_on: [billing_migration] }
+              - { workstream: search_latency, task: "Benchmark the cache prototype on staging", owner: Callum, due: "2026-11-27", depends_on: [data_pipeline] }
+              - { workstream: data_pipeline, task: "Rerun the backfill for the lost day", owner: null, due: "2026-11-24", depends_on: [] }
+              - { workstream: security_audit, task: "Chase Redfern Security for their quote", owner: Ingrid, due: null, depends_on: [] }
+            decisions:
+              - { workstream: search_latency, status: decided, summary: "The team will put a cache layer in front of the search cluster instead of adding nodes." }
+              - { workstream: mobile_release, status: decided, summary: "Release 4.2 ships without the home-screen widget, which moves to 4.3." }
+              - { workstream: security_audit, status: deferred, summary: "The choice of penetration-test vendor is postponed until Redfern Security's quote has arrived." }
+          rules:
+            - { path: "$.action_items", match: unordered, key: workstream }
+            - { path: "$.action_items[*].task", match: ignore }
+            - { path: "$.action_items[*].owner", match: normalized }
+            - { path: "$.action_items[3].owner", match: exact }
+            - { path: "$.action_items[*].depends_on", match: unordered }
+            - { path: "$.decisions", match: unordered, key: workstream }
+            - { path: "$.decisions[*].summary", match: ignore }
+        - type: judge
+          id: summaries
+          path: "$.decisions"
+          rubric: decision_summaries
+          reference: |-
+            search_latency (decided): add a cache layer in front of the search cluster instead of adding nodes. A benchmark on real traffic is required before production.
+            mobile_release (decided): release 4.2 ships without the home-screen widget; the widget moves to 4.3. Earlier in the meeting it was agreed to keep the widget; that was reversed after QA reported crashes on Android 11 and older.
+            security_audit (deferred): the penetration-test vendor is not chosen in this meeting; the choice waits until the second quote, from Redfern Security, has arrived.
+            No other workstream has a decision. The four-week dual-write period for billing was settled elsewhere and only reported.
+    metadata:
+      traps:
+        - { field: "decisions[].summary", trap: "The widget was first kept and later dropped; a summary of the mobile decision must state the final outcome (4.2 ships without it)." }
+        - { field: "decisions[].summary", trap: "The security entry is a postponement: the summary must not say a vendor was chosen, although one speaker says he would pick Northgate Labs." }
+        - { field: action_items, trap: "Retraction: the offer to pull onboarding funnel numbers is withdrawn ('scratch that'), so onboarding_flow has no action item." }
+        - { field: "action_items[].owner", trap: "Reassignment from Farah to Callum; 'whoever's on call tomorrow' is null." }
+        - { field: "action_items[].due", trap: "'End of sprint' is dated only at the start (4 December); the benchmark deadline is corrected from Thursday to Friday 27 November." }
+        - { field: "action_items[].depends_on", trap: "Mobile submission waits on the billing API; the benchmark waits on the pipeline backfill." }
+
+
+  # ======================================================================
+  # log-incident: 120 log lines from three services
+  # (lines generated by a throwaway script; counts and ids computed by it,
+  #  then re-derived from the rendered text by a second script)
+  # ======================================================================
+  - id: log-incident/canonical
+    family: log-incident
+    variant: canonical
+    kind: task
+    description: >-
+      Extracts incident facts from 120 log lines of three services in three formats, hunting
+      for the first error picked by file order or by clock digits instead of true time, WARN
+      lines that mention ERROR, a retried request id counted twice, the outer instead of the
+      innermost exception, and lost backslashes or quotes in a message copied verbatim.
+    tags: ["task:extraction", "path:output", "stress:escaping", "stress:long-input",
+           "feature:format", "feature:pattern", "feature:enum", "feature:numeric-bounds",
+           "feature:array-bounds", "feature:string-length"]
+    input: &logs_input
+      system: |-
+        You are an on-call assistant. The user message contains excerpts of three service logs covering the same few minutes, one after the other: api-gateway, order-service, inventory-service. Each excerpt is in its own time order; the three are not merged. Extract the incident facts.
+
+        Log formats
+        - api-gateway: one JSON object per line. `ts` is in UTC.
+        - order-service: `<timestamp with UTC offset> <LEVEL> [order-service] [<request id, or - if none>] <logger> - <message>`. A Java stack trace can follow a record on the next lines; those lines belong to the record above them and are not records themselves.
+        - inventory-service: `key=value` pairs. `ts` is in UTC; `req` is the request id, or `-` if there is none.
+
+        Rules
+        - An error record is a log record whose level is ERROR, in any letter case. The word "ERROR" inside a message does not make a record an error record.
+        - `first_error_at`: the timestamp of the error record that is earliest in time across all three logs, converted to UTC and written `YYYY-MM-DDTHH:MM:SS.sssZ`.
+        - `service`: the service that wrote that earliest error record.
+        - `message`: the message of that earliest error record, copied character for character. For an order-service record that is everything after the ` - ` separator up to the end of that line.
+        - `root_exception`: the fully qualified class name of the innermost cause in the stack trace, that is, the exception named on the last "Caused by:" line.
+        - `error_count`: the number of error records in the three logs together. Stack-trace lines are not counted.
+        - `affected_request_ids`: every request id that appears on at least one error record, each id once, in any order.
+      prompt: |-
+        ==> api-gateway.log <==
+        {"ts":"2026-11-18T07:40:00.512Z","level":"INFO","service":"api-gateway","msg":"route table reloaded, 14 routes"}
+        {"ts":"2026-11-18T07:40:03.240Z","level":"INFO","service":"api-gateway","request_id":"req-6a2107","method":"POST","path":"/checkout","status":200,"duration_ms":130,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:07.456Z","level":"INFO","service":"api-gateway","request_id":"req-d56071","method":"GET","path":"/orders","status":200,"duration_ms":23,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:11.569Z","level":"INFO","service":"api-gateway","request_id":"req-68b36c","method":"GET","path":"/stock/MS-220","status":200,"duration_ms":29,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:19.066Z","level":"INFO","service":"api-gateway","request_id":"req-73fd61","method":"GET","path":"/orders","status":200,"duration_ms":39,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:26.401Z","level":"INFO","service":"api-gateway","request_id":"req-584ccb","method":"POST","path":"/checkout","status":200,"duration_ms":101,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:38.843Z","level":"INFO","service":"api-gateway","request_id":"req-ac4c8a","method":"GET","path":"/stock/KB-104","status":200,"duration_ms":32,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:45.234Z","level":"INFO","service":"api-gateway","request_id":"req-8df442","method":"GET","path":"/stock/LP-339","status":200,"duration_ms":27,"msg":"request completed"}
+        {"ts":"2026-11-18T07:40:52.258Z","level":"INFO","service":"api-gateway","request_id":"req-ed08c2","method":"POST","path":"/checkout","status":200,"duration_ms":94,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:04.674Z","level":"INFO","service":"api-gateway","request_id":"req-b13f8c","method":"GET","path":"/orders","status":404,"duration_ms":24,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:15.113Z","level":"INFO","service":"api-gateway","request_id":"req-3e501f","method":"GET","path":"/stock/KB-104","status":200,"duration_ms":21,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:21.812Z","level":"INFO","service":"api-gateway","request_id":"req-5e4ac9","method":"POST","path":"/checkout","status":200,"duration_ms":112,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:31.731Z","level":"INFO","service":"api-gateway","request_id":"req-d0ae6b","method":"POST","path":"/checkout","status":200,"duration_ms":1874,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:38.930Z","level":"INFO","service":"api-gateway","request_id":"req-4744d8","method":"GET","path":"/stock/MS-220","status":200,"duration_ms":2171,"msg":"request completed"}
+        {"ts":"2026-11-18T07:41:52.401Z","level":"ERROR","service":"api-gateway","request_id":"req-df04b5","method":"POST","path":"/checkout","status":502,"duration_ms":3114,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:41:59.160Z","level":"ERROR","service":"api-gateway","request_id":"req-d886c9","method":"POST","path":"/checkout","status":502,"duration_ms":3069,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:41:59.162Z","level":"WARN","service":"api-gateway","request_id":"req-d886c9","method":"POST","path":"/checkout","msg":"retrying request (attempt 2 of 2)"}
+        {"ts":"2026-11-18T07:42:02.230Z","level":"ERROR","service":"api-gateway","request_id":"req-d886c9","method":"POST","path":"/checkout","status":502,"duration_ms":3068,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:42:04.540Z","level":"INFO","service":"api-gateway","request_id":"req-a03f75","method":"GET","path":"/stock/HD-871","status":200,"duration_ms":31,"msg":"served stale response from cache"}
+        {"ts":"2026-11-18T07:42:10.377Z","level":"ERROR","service":"api-gateway","request_id":"req-e6773c","method":"POST","path":"/checkout","status":502,"duration_ms":3051,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:42:10.400Z","level":"WARN","service":"api-gateway","msg":"circuit breaker for order-service opened after 4 ERROR responses in 20 s"}
+        {"ts":"2026-11-18T07:42:14.220Z","level":"WARN","service":"api-gateway","request_id":"req-dd7ff9","method":"POST","path":"/checkout","status":429,"duration_ms":2,"msg":"rate limit exceeded for client 10.4.7.19"}
+        {"ts":"2026-11-18T07:42:18.404Z","level":"ERROR","service":"api-gateway","request_id":"req-7595ca","method":"POST","path":"/checkout","status":503,"duration_ms":1,"msg":"circuit open: order-service unavailable"}
+        {"ts":"2026-11-18T07:42:30.400Z","level":"INFO","service":"api-gateway","msg":"circuit breaker for order-service half-open, letting probe requests through"}
+        {"ts":"2026-11-18T07:42:32.012Z","level":"ERROR","service":"api-gateway","request_id":"req-a3aa5c","method":"POST","path":"/checkout","status":502,"duration_ms":968,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:42:41.925Z","level":"ERROR","service":"api-gateway","request_id":"req-3c53ac","method":"POST","path":"/checkout","status":502,"duration_ms":631,"msg":"upstream order-service returned 502"}
+        {"ts":"2026-11-18T07:42:41.927Z","level":"WARN","service":"api-gateway","request_id":"req-3c53ac","method":"POST","path":"/checkout","msg":"retrying request (attempt 2 of 2)"}
+        {"ts":"2026-11-18T07:42:42.520Z","level":"INFO","service":"api-gateway","request_id":"req-3c53ac","method":"POST","path":"/checkout","status":200,"duration_ms":596,"msg":"request completed"}
+        {"ts":"2026-11-18T07:42:50.000Z","level":"INFO","service":"api-gateway","msg":"circuit breaker for order-service closed"}
+        {"ts":"2026-11-18T07:42:55.828Z","level":"INFO","service":"api-gateway","request_id":"req-2572ef","method":"POST","path":"/checkout","status":200,"duration_ms":98,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:02.962Z","level":"INFO","service":"api-gateway","request_id":"req-00512b","method":"GET","path":"/orders","status":200,"duration_ms":12,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:06.440Z","level":"INFO","service":"api-gateway","request_id":"req-5d204d","method":"GET","path":"/stock/HD-871","status":200,"duration_ms":25,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:18.184Z","level":"INFO","service":"api-gateway","request_id":"req-c464bb","method":"POST","path":"/checkout","status":200,"duration_ms":94,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:27.533Z","level":"INFO","service":"api-gateway","request_id":"req-2a241e","method":"GET","path":"/orders","status":200,"duration_ms":21,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:39.293Z","level":"INFO","service":"api-gateway","request_id":"req-07832e","method":"GET","path":"/stock/LP-339","status":200,"duration_ms":25,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:48.994Z","level":"INFO","service":"api-gateway","request_id":"req-125efd","method":"POST","path":"/checkout","status":200,"duration_ms":114,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:54.024Z","level":"INFO","service":"api-gateway","request_id":"req-2e3069","method":"GET","path":"/stock/MS-220","status":200,"duration_ms":18,"msg":"request completed"}
+        {"ts":"2026-11-18T07:43:57.470Z","level":"INFO","service":"api-gateway","request_id":"req-59af2d","method":"POST","path":"/checkout","status":200,"duration_ms":129,"msg":"request completed"}
+
+        ==> order-service.log <==
+        2026-11-18T09:40:03.124+02:00 INFO [order-service] [req-6a2107] c.e.orders.CheckoutController - checkout accepted cart=c-88091 items=4
+        2026-11-18T09:40:03.195+02:00 INFO [order-service] [req-6a2107] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58191
+        2026-11-18T09:40:07.441+02:00 INFO [order-service] [req-d56071] c.e.orders.OrderQueryController - order lookup order=ORD-57012 found=true
+        2026-11-18T09:40:19.035+02:00 INFO [order-service] [req-73fd61] c.e.orders.OrderQueryController - order lookup order=ORD-57952 found=true
+        2026-11-18T09:40:26.314+02:00 INFO [order-service] [req-584ccb] c.e.orders.CheckoutController - checkout accepted cart=c-88092 items=1
+        2026-11-18T09:40:26.369+02:00 INFO [order-service] [req-584ccb] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58192
+        2026-11-18T09:40:52.178+02:00 INFO [order-service] [req-ed08c2] c.e.orders.CheckoutController - checkout accepted cart=c-88093 items=5
+        2026-11-18T09:40:52.241+02:00 INFO [order-service] [req-ed08c2] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58193
+        2026-11-18T09:41:04.658+02:00 INFO [order-service] [req-b13f8c] c.e.orders.OrderQueryController - order lookup order=ORD-57402 found=false
+        2026-11-18T09:41:21.714+02:00 INFO [order-service] [req-5e4ac9] c.e.orders.CheckoutController - checkout accepted cart=c-88094 items=3
+        2026-11-18T09:41:21.776+02:00 INFO [order-service] [req-5e4ac9] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58194
+        2026-11-18T09:41:29.870+02:00 INFO [order-service] [req-d0ae6b] c.e.orders.CheckoutController - checkout accepted cart=c-88095 items=2
+        2026-11-18T09:41:31.402+02:00 WARN [order-service] [req-d0ae6b] c.e.inventory.client.InventoryClient - attempt 1/3 failed with status=ERROR_TIMEOUT, retrying in 200 ms
+        2026-11-18T09:41:31.705+02:00 INFO [order-service] [req-d0ae6b] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58195
+        2026-11-18T09:41:49.290+02:00 INFO [order-service] [req-df04b5] c.e.orders.CheckoutController - checkout accepted cart=c-88096 items=1
+        2026-11-18T09:41:52.317+02:00 ERROR [order-service] [req-df04b5] c.e.orders.ReservationHandler - Reservation failed for order {"orderId":"ORD-58196","note":"leave at \"side door\""} (label template \\fs01\labels\{region}\pick.tpl): inventory call timed out
+        com.example.orders.ReservationException: Reservation failed for order ORD-58196
+            at com.example.orders.ReservationHandler.reserve(ReservationHandler.java:142)
+            at com.example.orders.CheckoutController.submit(CheckoutController.java:88)
+            at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+            ... 38 more
+        Caused by: com.example.inventory.client.InventoryUnavailableException: POST /v2/reservations failed after 3 attempts
+            at com.example.inventory.client.InventoryClient.reserve(InventoryClient.java:211)
+            at com.example.orders.ReservationHandler.reserve(ReservationHandler.java:137)
+            ... 40 more
+        Caused by: java.util.concurrent.ExecutionException: java.net.SocketTimeoutException: Read timed out
+            at java.base/java.util.concurrent.CompletableFuture.reportGet(CompletableFuture.java:396)
+            at com.example.inventory.client.InventoryClient.reserve(InventoryClient.java:204)
+            ... 41 more
+        Caused by: java.net.SocketTimeoutException: Read timed out
+            at java.base/sun.nio.ch.NioSocketImpl.timedRead(NioSocketImpl.java:278)
+            at java.base/java.net.Socket$SocketInputStream.read(Socket.java:1099)
+            ... 47 more
+        2026-11-18T09:41:56.100+02:00 INFO [order-service] [req-d886c9] c.e.orders.CheckoutController - checkout accepted cart=c-88097 items=4
+        2026-11-18T09:41:59.131+02:00 ERROR [order-service] [req-d886c9] c.e.orders.ReservationHandler - Reservation failed for order ORD-58197: inventory call timed out (stack trace suppressed, same cause as above)
+        2026-11-18T09:42:02.204+02:00 ERROR [order-service] [req-d886c9] c.e.orders.ReservationHandler - Reservation failed for order ORD-58197: inventory call timed out (stack trace suppressed, same cause as above)
+        2026-11-18T09:42:07.330+02:00 INFO [order-service] [req-e6773c] c.e.orders.CheckoutController - checkout accepted cart=c-88098 items=2
+        2026-11-18T09:42:10.352+02:00 ERROR [order-service] [req-e6773c] c.e.orders.ReservationHandler - Reservation failed for order ORD-58198: inventory call timed out (stack trace suppressed, same cause as above)
+        2026-11-18T09:42:12.000+02:00 ERROR [order-service] [-] c.e.orders.OutboxPublisher - outbox flush failed: 14 events pending, will retry in 30 s
+        2026-11-18T09:42:31.050+02:00 INFO [order-service] [req-a3aa5c] c.e.orders.CheckoutController - checkout accepted cart=c-88099 items=3
+        2026-11-18T09:42:31.990+02:00 ERROR [order-service] [req-a3aa5c] c.e.orders.ReservationHandler - Reservation failed for order ORD-58199: inventory returned 503
+        2026-11-18T09:42:41.300+02:00 INFO [order-service] [req-3c53ac] c.e.orders.CheckoutController - checkout accepted cart=c-88100 items=1
+        2026-11-18T09:42:41.902+02:00 ERROR [order-service] [req-3c53ac] c.e.orders.ReservationHandler - Reservation failed for order ORD-58200: inventory returned 503
+        2026-11-18T09:42:42.000+02:00 INFO [order-service] [-] c.e.orders.OutboxPublisher - outbox flush ok: 14 events published
+        2026-11-18T09:42:42.493+02:00 INFO [order-service] [req-3c53ac] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58200
+        2026-11-18T09:42:55.744+02:00 INFO [order-service] [req-2572ef] c.e.orders.CheckoutController - checkout accepted cart=c-88101 items=4
+        2026-11-18T09:42:55.810+02:00 INFO [order-service] [req-2572ef] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58201
+        2026-11-18T09:43:02.958+02:00 INFO [order-service] [req-00512b] c.e.orders.OrderQueryController - order lookup order=ORD-57071 found=true
+        2026-11-18T09:43:18.104+02:00 INFO [order-service] [req-c464bb] c.e.orders.CheckoutController - checkout accepted cart=c-88102 items=4
+        2026-11-18T09:43:18.159+02:00 INFO [order-service] [req-c464bb] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58202
+        2026-11-18T09:43:27.520+02:00 INFO [order-service] [req-2a241e] c.e.orders.OrderQueryController - order lookup order=ORD-57562 found=true
+        2026-11-18T09:43:48.894+02:00 INFO [order-service] [req-125efd] c.e.orders.CheckoutController - checkout accepted cart=c-88103 items=5
+        2026-11-18T09:43:48.954+02:00 INFO [order-service] [req-125efd] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58203
+        2026-11-18T09:43:57.355+02:00 INFO [order-service] [req-59af2d] c.e.orders.CheckoutController - checkout accepted cart=c-88104 items=3
+        2026-11-18T09:43:57.441+02:00 INFO [order-service] [req-59af2d] c.e.orders.ReservationHandler - reservation confirmed order=ORD-58204
+
+        ==> inventory-service.log <==
+        ts=2026-11-18T07:40:01.000Z level=info svc=inventory-service req=- msg="heartbeat ok" pool=20/20
+        ts=2026-11-18T07:40:03.141Z level=info svc=inventory-service req=req-6a2107 msg="reserved 4 items" took_ms=48
+        ts=2026-11-18T07:40:11.549Z level=info svc=inventory-service req=req-68b36c msg="stock lookup" sku=MS-220 took_ms=12
+        ts=2026-11-18T07:40:26.331Z level=info svc=inventory-service req=req-584ccb msg="reserved 1 items" took_ms=32
+        ts=2026-11-18T07:40:38.820Z level=info svc=inventory-service req=req-ac4c8a msg="stock lookup" sku=KB-104 took_ms=12
+        ts=2026-11-18T07:40:45.216Z level=info svc=inventory-service req=req-8df442 msg="stock lookup" sku=LP-339 took_ms=13
+        ts=2026-11-18T07:40:52.195Z level=info svc=inventory-service req=req-ed08c2 msg="reserved 5 items" took_ms=40
+        ts=2026-11-18T07:41:15.101Z level=info svc=inventory-service req=req-3e501f msg="stock lookup" sku=KB-104 took_ms=11
+        ts=2026-11-18T07:41:21.731Z level=info svc=inventory-service req=req-5e4ac9 msg="reserved 3 items" took_ms=39
+        ts=2026-11-18T07:41:30.940Z level=warn svc=inventory-service req=req-d0ae6b msg="slow query: 1840 ms (threshold 500 ms)" table=stock_levels
+        ts=2026-11-18T07:41:31.688Z level=info svc=inventory-service req=req-d0ae6b msg="reserved 2 items" took_ms=71
+        ts=2026-11-18T07:41:38.902Z level=warn svc=inventory-service req=req-4744d8 msg="slow query: 2140 ms (threshold 500 ms)" table=stock_levels
+        ts=2026-11-18T07:41:44.310Z level=warn svc=inventory-service req=- msg="replication lag 9 s on db-inv-2"
+        ts=2026-11-18T07:41:55.020Z level=error svc=inventory-service req=- msg="primary db-inv-1 unreachable, promoting replica db-inv-2" attempt=1
+        ts=2026-11-18T07:42:04.515Z level=error svc=inventory-service req=req-a03f75 msg="stock lookup aborted: connection reset by peer" sku=HD-871
+        ts=2026-11-18T07:42:31.972Z level=error svc=inventory-service req=req-a3aa5c msg="reservation aborted: no writable primary" items=3
+        ts=2026-11-18T07:42:40.118Z level=info svc=inventory-service req=- msg="replica db-inv-2 promoted to primary" took_ms=45098
+        ts=2026-11-18T07:42:40.120Z level=warn svc=inventory-service req=- msg="connection pool rebuilt, 3 of 20 connections ready; previous state ERROR"
+        ts=2026-11-18T07:42:42.480Z level=info svc=inventory-service req=req-3c53ac msg="reserved 1 items" took_ms=212
+        ts=2026-11-18T07:42:55.761Z level=info svc=inventory-service req=req-2572ef msg="reserved 4 items" took_ms=43
+        ts=2026-11-18T07:43:01.000Z level=info svc=inventory-service req=- msg="heartbeat ok" pool=20/20
+        ts=2026-11-18T07:43:06.424Z level=info svc=inventory-service req=req-5d204d msg="stock lookup" sku=HD-871 took_ms=8
+        ts=2026-11-18T07:43:18.121Z level=info svc=inventory-service req=req-c464bb msg="reserved 4 items" took_ms=32
+        ts=2026-11-18T07:43:39.277Z level=info svc=inventory-service req=req-07832e msg="stock lookup" sku=LP-339 took_ms=11
+        ts=2026-11-18T07:43:48.911Z level=info svc=inventory-service req=req-125efd msg="reserved 5 items" took_ms=37
+        ts=2026-11-18T07:43:54.015Z level=info svc=inventory-service req=req-2e3069 msg="stock lookup" sku=MS-220 took_ms=7
+        ts=2026-11-18T07:43:57.372Z level=info svc=inventory-service req=req-59af2d msg="reserved 3 items" took_ms=63
+    output_schema:
+      type: object
+      properties:
+        first_error_at: { type: string, format: date-time }
+        service: { type: string, enum: [api_gateway, order_service, inventory_service] }
+        root_exception: { type: string, pattern: "^([a-z_][a-z0-9_]*\\.)+[A-Z][A-Za-z0-9_]*$" }
+        error_count: { type: integer, minimum: 0 }
+        affected_request_ids:
+          type: array
+          uniqueItems: true
+          items: { type: string, pattern: "^req-[0-9a-f]{6}$" }
+        message: { type: string, minLength: 1, maxLength: 500 }
+      required: [first_error_at, service, root_exception, error_count, affected_request_ids, message]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected: &logs_expected
+            first_error_at: "2026-11-18T07:41:52.317Z"
+            service: order_service
+            root_exception: java.net.SocketTimeoutException
+            error_count: 17
+            affected_request_ids: [req-df04b5, req-d886c9, req-a03f75, req-e6773c, req-7595ca, req-a3aa5c, req-3c53ac]
+            message: 'Reservation failed for order {"orderId":"ORD-58196","note":"leave at \"side door\""} (label template \\fs01\labels\{region}\pick.tpl): inventory call timed out'
+          rules: &logs_rules
+            - { path: "$.affected_request_ids", match: unordered }
+    metadata:
+      traps: &logs_traps
+        - { field: first_error_at, trap: "The earliest error is in order-service, whose timestamps carry +02:00 (09:41:52.317+02:00 is 07:41:52.317Z); the gateway log comes first in the file and its first error, 07:41:52.401Z, is 84 ms later." }
+        - { field: service, trap: "Three services log errors; the service is the one that wrote the earliest error, not the first log in the file and not the service where the outage started." }
+        - { field: root_exception, trap: "Three nested 'Caused by' lines; the middle one names the innermost class inside its own message (ExecutionException: java.net.SocketTimeoutException)." }
+        - { field: error_count, trap: "Three WARN records contain the word ERROR; inventory-service writes its level in lower case; 17 stack-trace lines are not records; two error records have no request id." }
+        - { field: affected_request_ids, trap: "One request is retried and has four error records; one fails and then succeeds on retry; one has an error only in inventory-service while the gateway logs INFO; ids seen only on WARN records (timeout retry, slow query, rate limit) do not count." }
+        - { field: message, trap: "Verbatim copy of a message with JSON braces, escaped quotes inside the payload, a UNC path with doubled and single backslashes and a {region} placeholder." }
+
+  - id: log-incident/portable
+    family: log-incident
+    variant: portable
+    kind: task
+    description: >-
+      Same logs with the count bound, the uniqueness of request ids and the message length
+      restated in descriptions; hunts for duplicated ids from the retried request and for the
+      same time-zone, level and escaping traps.
+    tags: ["task:extraction", "path:output", "stress:escaping", "stress:long-input",
+           "feature:format", "feature:pattern", "feature:enum"]
+    input: *logs_input
+    output_schema:
+      type: object
+      properties:
+        first_error_at: { type: string, format: date-time }
+        service: { type: string, enum: [api_gateway, order_service, inventory_service] }
+        root_exception: { type: string, pattern: "^([a-z_][a-z0-9_]*\\.)+[A-Z][A-Za-z0-9_]*$" }
+        error_count: { type: integer, description: "0 or more." }
+        affected_request_ids:
+          type: array
+          description: "No id appears twice."
+          items: { type: string, pattern: "^req-[0-9a-f]{6}$" }
+        message: { type: string, description: "Between 1 and 500 characters." }
+      required: [first_error_at, service, root_exception, error_count, affected_request_ids, message]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            error_count: { minimum: 0 }
+            affected_request_ids: { type: array, uniqueItems: true }
+            message: { minLength: 1, maxLength: 500 }
+      checks:
+        - type: fields
+          expected: *logs_expected
+          rules: *logs_rules
+    metadata:
+      traps: *logs_traps
+
+
+  # ======================================================================
+  # text-table-rows: whitespace-aligned KPI table inside an email
+  # ======================================================================
+  - id: text-table-rows/canonical
+    family: text-table-rows
+    variant: canonical
+    kind: task
+    description: >-
+      Turns a whitespace-aligned 9-line KPI table with a two-level header into typed rows,
+      hunting for the subtotal line kept as a region, footnote marks left in names or numbers,
+      parenthesised negatives read as positive, dashes and n/a turned into 0, a printed 0.0
+      turned into null and "<0.1" flattened to a number; cells are a union of number, bound
+      object and null with range limits.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:anyOf",
+           "feature:nullable", "feature:$ref", "feature:numeric-bounds", "feature:enum",
+           "feature:nested", "feature:array-bounds", "feature:string-length"]
+    input: &table_input
+      system: |-
+        You load KPI tables from emails into a reporting database. The user message contains one whitespace-aligned table. Return one row object per region.
+
+        Rules
+        - One row for each region line of the table. Subtotal and total lines are not regions and are left out.
+        - `region`: the region name exactly as printed, without footnote marks such as * or †.
+        - The four value columns are `net_new_arr_q3` and `net_new_arr_q4` (thousands of US dollars, as printed: do not multiply by 1,000) and `churn_q3` and `churn_q4` (percent, as printed).
+        - Numbers: drop thousands separators and footnote marks. A value in parentheses is negative.
+        - A cell printed as a dash or as "n/a" has no value: null.
+        - A cell printed with a comparison sign, such as "<0.1", is not a plain number: give it as an object, `{"op": "lt", "value": 0.1}`, with `lt` for "<" and `gt` for ">".
+        - A printed zero is the number 0, not null.
+        - Rows may be in any order.
+      prompt: |-
+        Subject: Regional KPI table for the board pack (Q4 FY26)
+
+        Hi all,
+
+        Below is the regional table exactly as it will go into the board pack. Net new ARR is in thousands of US dollars. Churn is gross logo churn for the quarter, in percent. Please check your region and shout by Thursday if anything looks off.
+
+                                   Net new ARR (USD k)       Gross churn (%)
+        Region                     Q3 FY26      Q4 FY26      Q3 FY26    Q4 FY26
+        -------------------------------------------------------------------------
+        North America              1,284.5      1,412.0*     2.1        1.8
+        Latin America                (38.2)        96.4      4.7        3.9
+          Americas subtotal        1,246.3      1,508.4      2.6        2.2
+        UK & Ireland                 412.7        398.1      1.2        <0.1
+        DACH                         655.0        (12.6)     0.9        1.4
+        Nordics†                         —        143.9      n/a        0.0
+        Southern Europe              201.3        187.5      3.3        n/a
+        Japan                         (5.1)        22.8      <0.1       0.4
+        ANZ                          318.9        344.2*     1.6        —
+        -------------------------------------------------------------------------
+        * Restated after the October true-up.
+        † Region opened in Q4 FY26; there are no Q3 figures.
+
+        A dash means the figure does not exist for that quarter, and n/a means it was not reported in time for this pack. Figures in parentheses are negative. Latin America turned positive in Q4 for the first time, and DACH slipped below zero because of the two contractions we discussed last week. I have left the Americas subtotal in because the board asked for it; the other regions are not subtotalled.
+
+        Thanks,
+        Renata
+        Revenue Operations
+    output_schema:
+      type: object
+      properties:
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            properties:
+              region: { type: string, minLength: 1 }
+              net_new_arr_q3: { $ref: "#/$defs/amount" }
+              net_new_arr_q4: { $ref: "#/$defs/amount" }
+              churn_q3: { $ref: "#/$defs/rate" }
+              churn_q4: { $ref: "#/$defs/rate" }
+            required: [region, net_new_arr_q3, net_new_arr_q4, churn_q3, churn_q4]
+            additionalProperties: false
+      required: [rows]
+      additionalProperties: false
+      $defs:
+        amount:
+          type: [number, "null"]
+        rate:
+          anyOf:
+            - { type: number, minimum: 0, maximum: 100 }
+            - type: object
+              properties:
+                op: { type: string, enum: [lt, gt] }
+                value: { type: number, minimum: 0, maximum: 100 }
+              required: [op, value]
+              additionalProperties: false
+            - { type: "null" }
+    grading:
+      checks:
+        - type: fields
+          expected: &table_expected
+            rows:
+              - { region: North America, net_new_arr_q3: 1284.5, net_new_arr_q4: 1412.0, churn_q3: 2.1, churn_q4: 1.8 }
+              - { region: Latin America, net_new_arr_q3: -38.2, net_new_arr_q4: 96.4, churn_q3: 4.7, churn_q4: 3.9 }
+              - { region: "UK & Ireland", net_new_arr_q3: 412.7, net_new_arr_q4: 398.1, churn_q3: 1.2, churn_q4: { op: lt, value: 0.1 } }
+              - { region: DACH, net_new_arr_q3: 655.0, net_new_arr_q4: -12.6, churn_q3: 0.9, churn_q4: 1.4 }
+              - { region: Nordics, net_new_arr_q3: null, net_new_arr_q4: 143.9, churn_q3: null, churn_q4: 0.0 }
+              - { region: Southern Europe, net_new_arr_q3: 201.3, net_new_arr_q4: 187.5, churn_q3: 3.3, churn_q4: null }
+              - { region: Japan, net_new_arr_q3: -5.1, net_new_arr_q4: 22.8, churn_q3: { op: lt, value: 0.1 }, churn_q4: 0.4 }
+              - { region: ANZ, net_new_arr_q3: 318.9, net_new_arr_q4: 344.2, churn_q3: 1.6, churn_q4: null }
+          rules: &table_rules
+            - { path: "$.rows", match: unordered, key: region }
+            - { path: "$.rows[*].net_new_arr_q3", match: number, abs_tol: 0.01 }
+            - { path: "$.rows[*].net_new_arr_q4", match: number, abs_tol: 0.01 }
+            - { path: "$.rows[*].churn_q3", match: number, abs_tol: 0.001 }
+            - { path: "$.rows[*].churn_q4", match: number, abs_tol: 0.001 }
+            - { path: "$.rows[*].churn_q3.value", match: number, abs_tol: 0.001 }
+            - { path: "$.rows[*].churn_q4.value", match: number, abs_tol: 0.001 }
+            # Cells of `expected` that are null or a bound object are compared structurally
+            # (a `number` rule never matches null). Indices are positions in `expected.rows`.
+            - { path: "$.rows[2].churn_q4", match: exact }        # UK & Ireland, <0.1
+            - { path: "$.rows[4].net_new_arr_q3", match: exact }  # Nordics, dash
+            - { path: "$.rows[4].churn_q3", match: exact }        # Nordics, n/a
+            - { path: "$.rows[5].churn_q4", match: exact }        # Southern Europe, n/a
+            - { path: "$.rows[6].churn_q3", match: exact }        # Japan, <0.1
+            - { path: "$.rows[7].churn_q4", match: exact }        # ANZ, dash
+    metadata:
+      traps: &table_traps
+        - { field: rows, trap: "The indented 'Americas subtotal' line sits between region lines and is not a region; 9 table lines give 8 rows." }
+        - { field: "rows[].region", trap: "'Nordics†' carries a footnote mark; 'UK & Ireland' contains an ampersand and must be copied as printed." }
+        - { field: "rows[].net_new_arr_q3", trap: "Thousands separators (1,284.5), parenthesised negatives ((38.2), (5.1)) and a dash for a region that did not exist yet." }
+        - { field: "rows[].net_new_arr_q4", trap: "Footnote asterisks glued to numbers (1,412.0*, 344.2*), a parenthesised negative (12.6), and a header unit 'USD k' that must not be multiplied out." }
+        - { field: "rows[].churn_q3", trap: "'n/a' is null and '<0.1' is a bound object, not 0.1 and not 0." }
+        - { field: "rows[].churn_q4", trap: "A printed 0.0 is the number 0 while a dash and 'n/a' in the same column are null; '<0.1' is a bound object." }
+
+  - id: text-table-rows/portable
+    family: text-table-rows
+    variant: portable
+    kind: task
+    description: >-
+      Same table with the row limit, the name length and the 0-100 range of churn restated in
+      descriptions instead of schema keywords; hunts for the same subtotal, sign, null-versus-
+      zero and bound-object traps.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:anyOf",
+           "feature:nullable", "feature:$ref", "feature:enum", "feature:nested"]
+    input: *table_input
+    output_schema:
+      type: object
+      properties:
+        rows:
+          type: array
+          minItems: 1
+          description: "At most 50 rows."
+          items:
+            type: object
+            properties:
+              region: { type: string, description: "Never empty." }
+              net_new_arr_q3: { $ref: "#/$defs/amount" }
+              net_new_arr_q4: { $ref: "#/$defs/amount" }
+              churn_q3: { $ref: "#/$defs/rate" }
+              churn_q4: { $ref: "#/$defs/rate" }
+            required: [region, net_new_arr_q3, net_new_arr_q4, churn_q3, churn_q4]
+            additionalProperties: false
+      required: [rows]
+      additionalProperties: false
+      $defs:
+        amount:
+          type: [number, "null"]
+        rate:
+          description: "A percentage between 0 and 100, a bound object whose value is between 0 and 100, or null."
+          anyOf:
+            - { type: number, description: "Between 0 and 100." }
+            - type: object
+              properties:
+                op: { type: string, enum: [lt, gt] }
+                value: { type: number, description: "Between 0 and 100." }
+              required: [op, value]
+              additionalProperties: false
+            - { type: "null" }
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            rows:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                properties:
+                  region: { minLength: 1 }
+                  churn_q3: { $ref: "#/$defs/rate" }
+                  churn_q4: { $ref: "#/$defs/rate" }
+          $defs:
+            rate:
+              minimum: 0
+              maximum: 100
+              properties:
+                value: { minimum: 0, maximum: 100 }
+      checks:
+        - type: fields
+          expected: *table_expected
+          rules: *table_rules
+    metadata:
+      traps: *table_traps
+
+
+  # ======================================================================
+  # long-doc-needle: 6,000-word policy bundle, 12 fields, 3 absent
+  # ======================================================================
+  - id: long-doc-needle/canonical
+    family: long-doc-needle
+    variant: canonical
+    kind: task
+    description: >-
+      Fills 12 fields from a 6,000-word bundle of three policies and two appendices, hunting
+      for values taken from the appendix of replaced clauses, from the wrong document's
+      definition of "Senior Approver", from another policy's header, and for invented values
+      in the three fields the bundle does not state; ten fields are optional.
+    tags: ["task:extraction", "path:output", "stress:long-input", "stress:missing-info",
+           "feature:optional", "feature:format", "feature:pattern", "feature:enum",
+           "feature:numeric-bounds"]
+    input: &needle_input
+      system: |-
+        You answer questions about company policy documents by filling a fixed record. The user message contains a bundle of several policy documents with appendices.
+
+        Rules
+        - Today is 26 November 2026. Every field asks about the Travel and Expense Policy (Part A of the bundle) as it is in force today. Other documents in the bundle, earlier versions, and wording that the bundle marks as replaced never supply a value.
+        - A term that is defined in more than one document has, in any clause, the meaning given in the document that contains the clause.
+        - Give a value only when the bundle states it. Do not calculate, estimate or infer a value from other facts, and do not use outside knowledge. A pointer to a figure that is published somewhere else (an intranet page, a separate schedule) is not a value.
+        - Absent values: when the bundle does not state a value, leave the property out if the schema allows that; if the property is required, use null.
+        - Dates are written `YYYY-MM-DD`. Amounts are in euros, as plain numbers.
+      prompt: |-
+        HALVORSEN FREIGHT SYSTEMS GROUP
+        EMPLOYEE POLICY BUNDLE: TRAVEL, EXPENSES AND WAYS OF WORKING
+        Issued by Group Finance and the People Team for all employees. Print date of this bundle: 2 November 2026.
+
+        How to use this bundle
+        This bundle puts three documents that employees are most often asked to read before a business trip into one file. Each document keeps its own numbering, its own definitions and its own owner. A definition given in one document applies in that document only, even where another document uses the same word.
+
+        Contents
+        Part A. Travel and Expense Policy (FIN-POL-007)
+        Part B. Remote and Hybrid Work Policy (HR-POL-012)
+        Part C. Acceptable Use of IT Equipment and Services, extract (IT-STD-003)
+        Appendix 1. Tier 1 Cities for accommodation
+        Appendix 2. Provisions of the Travel and Expense Policy that no longer apply
+
+        If a rule in this bundle conflicts with mandatory local law or with a collective agreement that covers you, the law or the agreement applies and the rest of the rule stays in force. Nothing in this bundle forms part of a contract of employment unless your contract says so.
+
+        ========================================================================
+        PART A. TRAVEL AND EXPENSE POLICY
+        ========================================================================
+
+        Document control
+        Document number: FIN-POL-007
+        Title: Travel and Expense Policy
+        Version: 4.2
+        Approved by: Group Executive Committee, 12 February 2026
+        In force from: 1 March 2026
+        Policy Owner: Group Financial Controller
+        Applies to: all Group companies
+
+        1. Purpose and scope
+
+        1.1 This Policy sets out how business travel is booked, what the Group pays for, and how costs are claimed and approved. Its aim is that Travellers are safe and reasonably comfortable, that nobody is out of pocket for a legitimate business cost, and that the Group pays no more than it needs to.
+
+        1.2 The Policy applies to every employee of a Group company, whatever their grade or location, and to agency workers and contractors where their contract refers to it. It applies to all travel paid for by the Group, including travel that is later recharged to a customer. Where a customer contract sets stricter travel rules, the stricter rules apply to that work.
+
+        1.3 The Policy does not cover the daily journey between home and the normal place of work, relocation, long-term assignments abroad under an assignment letter, or the cost of equipping a home office. Those subjects are dealt with in other documents, including Part B of this bundle.
+
+        1.4 Managers may not agree local variations of this Policy. A Group company may add a local annex only where local tax law requires it, and only with the written consent of the Policy Owner.
+
+        2. Definitions
+
+        In this Policy the following words have the meanings given here.
+
+        "Traveller" means a person who travels on Group business under this Policy.
+
+        "Trip" means a journey on Group business away from the Home Base, from departure until return, including every overnight stay in between.
+
+        "Home Base" means the Group office or site named in the Traveller's contract or, for a person who works mainly from home under Part B, the home address registered with the People Team.
+
+        "Line Manager" means the person to whom the Traveller reports in the People system on the day the Trip is requested.
+
+        "Senior Approver" means the head of the department to which the Traveller's cost centre belongs. Where the Traveller is that head of department, the Senior Approver is the member of the Group Executive Committee responsible for the department.
+
+        "Business Day" means Monday to Friday, except a public holiday at the Traveller's Home Base.
+
+        "Per Diem" means the flat daily amount paid for meals and small incidental costs under section 8.
+
+        "Corporate Card" means a payment card issued to an employee in the name of a Group company.
+
+        "Travel Desk" means the Group's in-house travel team and the travel agency appointed to work with it.
+
+        "Expense System" means the online tool in which travel is requested and expenses are claimed.
+
+        "Tier 1 City" means a city listed in Appendix 1.
+
+        "Extended Trip" means a Trip on which the Traveller stays at the same destination for more than fourteen consecutive nights.
+
+        3. Principles
+
+        3.1 Travel only when it is needed. Before requesting a Trip, the Traveller and the Line Manager should ask whether a video call would do the job. Internal meetings of fewer than three hours should not, as a rule, justify air travel.
+
+        3.2 Spend the Group's money as carefully as you would spend your own. The right choice is the lowest-cost option that is safe, gets the Traveller there in a fit state to work and does not waste working time.
+
+        3.3 No private gain. A Traveller must not choose a carrier, hotel or route in order to collect loyalty points, status or gifts. Points collected in passing may be kept.
+
+        3.4 Plan early. Fares rise sharply close to departure. Flights should be booked at least fourteen days ahead wherever the date of the meeting is known in time.
+
+        3.5 Look after yourself. A Traveller who is too tired to drive must not drive, whatever it costs to stay another night. The Group will always pay the reasonable cost of getting a Traveller out of an unsafe situation.
+
+        3.6 Lower-carbon options come first where they are practical. Rail is to be used instead of air where the scheduled rail journey between the two city centres takes less than four hours.
+
+        4. Requesting and booking travel
+
+        4.1 Every Trip that involves a flight, an overnight stay or a hire car must be requested in the Expense System before anything is booked. The request states the purpose, the dates, the destination and an estimate of the total cost.
+
+        4.2 Flights, rail tickets for international journeys, hotels and hire cars are booked through the Travel Desk or through the online booking tool that the Travel Desk provides. Bookings made this way are charged centrally and carry the Group's negotiated rates and its duty-of-care tracking.
+
+        4.3 A Traveller may book outside these channels only in an emergency, for example when stranded by a cancelled connection outside the opening hours of the Travel Desk, or where the Travel Desk confirms in writing that it cannot make the booking. The reason must be noted on the claim.
+
+        4.4 Where a conference organiser offers accommodation as a package with the conference ticket, the package may be booked directly if the Travel Desk is told the hotel details before departure.
+
+        4.5 A Traveller who wishes to add private days to a Trip may do so with the consent of the Line Manager. The Group pays for the journey it would have paid for anyway and nothing more. Any extra cost, including a higher fare caused by the changed dates, is paid by the Traveller at the time of booking.
+
+        4.6 A partner or family member may accompany a Traveller at the Traveller's own cost. The Travel Desk does not make bookings for accompanying persons.
+
+        4.7 Cancellations and changes must be made through the channel used for the booking, as soon as the Traveller knows the Trip will not take place. Unused tickets are to be reported to the Travel Desk so that credits can be reused.
+
+        5. Air travel
+
+        5.1 Economy class is the standard for all flights.
+
+        5.2 Premium economy may be booked where a single flight segment has a scheduled duration of more than three hours and the Traveller is expected to work on the day of arrival.
+
+        5.3 Business class may be booked only where a single flight segment has a scheduled duration of more than six hours. Connecting segments are not added together for this purpose. A Traveller with a medical need for more space on shorter flights should contact the People Team, which will confirm the need to the Travel Desk without disclosing the reason.
+
+        5.4 First class is never booked at the Group's expense.
+
+        5.5 The Travel Desk will offer the lowest logical fare, meaning the cheapest fare on a reasonable routing within two hours either side of the requested departure time. A Traveller who declines it for reasons of personal preference pays the difference.
+
+        5.6 Upgrades bought with the Traveller's own money or points are permitted. They are not reimbursed.
+
+        5.7 Seat selection fees and one checked bag are reimbursed. Fees for excess baggage are reimbursed only where the baggage is Group equipment or samples.
+
+        5.8 No more than four members of the Group Executive Committee, and no more than half of any single team, may travel on the same flight.
+
+        5.9 Airline compensation for delay or cancellation of a flight paid for by the Group belongs to the Group where it is paid in money, and to the Traveller where it is given as meal vouchers or similar on the day.
+
+        6. Rail, hire cars, taxis and private vehicles
+
+        6.1 Rail travel is booked in standard class. First class may be booked where the fare offered is no more than EUR 20 above the standard-class fare for the same train, or where the Traveller needs to work on confidential material during the journey.
+
+        6.2 A hire car may be requested where it is cheaper than the alternatives for the party travelling or where the destination cannot sensibly be reached otherwise. The standard category is compact. The Group's negotiated rates include collision and theft cover; additional insurance offered at the counter must be declined. The car is to be returned with a full tank or a full charge.
+
+        6.3 Taxis and ride-hailing services may be used where public transport is impractical, where the Traveller is carrying heavy equipment, or late at night. The claim must state the start and end points of the ride.
+
+        6.4 A Traveller may use a private vehicle for a Trip where that is the most sensible option and the vehicle is insured for business use. Use of a private vehicle is reimbursed per kilometre driven, at the rate published on the Group Finance intranet page for the country of the Traveller's Home Base. The rate is all-inclusive: it covers fuel or electricity, wear, insurance and depreciation, and no separate claim may be made for any of them. A journey of more than 400 kilometres in one day by private vehicle needs the consent of the Line Manager in advance.
+
+        6.5 Parking charges, road tolls and ferry fares incurred on a Trip are reimbursed. Fines and penalties of any kind are never reimbursed, including parking fines incurred while on Group business.
+
+        6.6 Motorcycles may not be used for business travel. Bicycles may be used for local journeys at the Traveller's choice.
+
+        7. Accommodation
+
+        7.1 Hotels are booked through the Travel Desk at a property in the Group hotel programme where one exists within a reasonable distance of the place of work.
+
+        7.2 The room rate, including taxes and service charges and excluding breakfast, may not exceed EUR 160 per night. In a Tier 1 City the limit is EUR 240 per night.
+
+        7.3 Where no suitable room can be found within the limit, for example during a trade fair, the Travel Desk will record the three lowest rates available and the Line Manager may approve the lowest of them before the booking is made. Approval after the stay is not sufficient.
+
+        7.4 A Traveller who stays with friends or relatives instead of in a hotel may claim a flat allowance of EUR 30 per night as a thank-you to the host. No receipt is needed for this allowance.
+
+        7.5 On an Extended Trip the Travel Desk will look for a serviced apartment, which is usually cheaper than a hotel after the second week.
+
+        7.6 The Group pays for the room, for local taxes and for internet access where it is charged separately. It does not pay for minibar items, pay-per-view films, spa treatments or room upgrades.
+
+        7.7 Laundry is reimbursed on a Trip of more than five nights.
+
+        8. Meals and Per Diem
+
+        8.1 For each full day of a Trip that includes an overnight stay, the Traveller receives a Per Diem instead of claiming the actual cost of meals. The amount depends on the country of the overnight stay and is set out in the Per Diem Schedule on the Group Finance intranet page. The Schedule follows the tax-free amounts of the Home Base country wherever those exist.
+
+        8.2 Meals covered by the Per Diem are not itemised in the claim, and no receipts are required for them. The Traveller simply confirms the days and the country.
+
+        8.3 Where a meal is provided at no cost to the Traveller, for example a hotel breakfast included in the room rate, a conference lunch or a dinner paid for by a colleague as client entertainment, the Per Diem for that day is reduced by the percentage shown for that meal in the Schedule.
+
+        8.4 On the day of departure and the day of return the Per Diem is paid at half the daily amount. On a day trip without an overnight stay a half Per Diem is paid where the Traveller is away from the Home Base for more than eight hours.
+
+        8.5 Alcohol is not a business expense. It is reimbursed only as part of client entertainment under section 10.
+
+        9. Extended Trips
+
+        9.1 From the fifteenth night of an Extended Trip the Per Diem is reduced by one quarter, because the Traveller can be expected to settle into cheaper routines.
+
+        9.2 On an Extended Trip the Group pays for one return journey to the Home Base after every third week away. The Traveller may instead use the same budget to bring a partner or family member to the destination once.
+
+        9.3 The Line Manager must review the need for an Extended Trip with the Traveller before it starts and again if it is prolonged.
+
+        10. Client entertainment and gifts
+
+        10.1 Entertaining customers, suppliers and other business contacts is allowed where it has a clear business purpose and is modest by local standards. The claim must name every person present and the organisation each belongs to.
+
+        10.2 The cost of entertainment may not exceed EUR 75 per person for a single occasion. A higher amount needs the approval of the Senior Approver before the event.
+
+        10.3 A meal at which only Group employees are present is not client entertainment. It is covered by the Per Diem of each person present, unless it is a team event approved in advance under the People Team's recognition guideline.
+
+        10.4 A gift given to a business contact may not be worth more than EUR 40 and must carry the Group's name or be accompanied by a Group compliments card. Gifts of cash, vouchers that can be exchanged for cash, and gifts to the family of a business contact are forbidden.
+
+        10.5 Nothing of value may be offered to a public official, or to an employee of a state-owned company, without the written approval of the Compliance Officer. This includes meals.
+
+        10.6 Gifts and hospitality received by an employee are covered by the Code of Conduct, not by this Policy.
+
+        11. Corporate Card
+
+        11.1 A Corporate Card is issued on request to an employee who is expected to make more than six Trips in a year. The card is personal to the holder and may not be lent to anyone.
+
+        11.2 The Corporate Card is for business costs only. Where a private cost is put on the card by mistake, the holder must mark it as private in the Expense System, and the amount is deducted from the next salary payment.
+
+        11.3 The holder must match every card transaction to a claim in the Expense System by the fifth Business Day of the month after the transaction.
+
+        11.4 Cash may not be withdrawn with the Corporate Card, except in a country on the cash list kept by Group Treasury, and then only for costs that cannot be paid by card.
+
+        11.5 A lost or stolen card must be reported at once to the card issuer, using the number on the Group Finance intranet page, and to the Travel Desk on the next Business Day.
+
+        11.6 A card that has not been used for twelve months is cancelled. A card is also cancelled on the holder's last working day.
+
+        12. Claiming expenses
+
+        12.1 All expenses are claimed in the Expense System. Paper claim forms are not accepted.
+
+        12.2 A claim must be submitted within 30 calendar days after the last day of the Trip to which it relates. Costs that do not belong to a Trip, such as a professional subscription, are claimed within the same period counted from the date of the expense.
+
+        12.3 Each expense is claimed in the currency in which it was paid. The Expense System converts card transactions at the rate charged by the card issuer and cash expenses at the monthly rate set by Group Treasury.
+
+        12.4 An itemised receipt is required for every single expense above EUR 25. For an expense at or below that amount the Traveller must still record the date, the supplier and the business purpose. A card slip that shows only a total is not an itemised receipt.
+
+        12.5 Where a receipt has been lost, the Traveller completes a lost-receipt declaration in the Expense System. No more than three declarations are accepted from one person in a calendar quarter.
+
+        12.6 Receipts are photographed or uploaded when the claim is made. The images are kept in the Expense System for the period laid down in the Group Records Retention Schedule, which is published separately by the Legal department. Paper originals may be destroyed once the claim has been paid, except in a country whose tax law requires originals to be kept, as listed on the Group Finance intranet page.
+
+        12.7 An approved claim is paid into the Traveller's salary account with the next payroll run or within ten Business Days after final approval, whichever comes first.
+
+        12.8 A claim may not be split into parts in order to stay below a limit in this Policy.
+
+        13. Approval
+
+        13.1 Every claim is approved by the Line Manager, who confirms that the Trip took place, that the costs were necessary and that the claim follows this Policy. Nobody may approve their own claim or the claim of a person to whom they report.
+
+        13.2 A Trip whose estimated total cost is more than EUR 5,000, and any claim that departs from a rule in this Policy, also needs the approval of the Senior Approver. For a Trip, that approval must be given before the booking is made.
+
+        13.3 Trips and claims of the members of the Group Executive Committee are approved by the Chief Financial Officer. Those of the Chief Financial Officer are approved by the Chief Executive Officer.
+
+        13.4 Group Finance checks a sample of approved claims every month. A claim found to be outside this Policy is returned to the approver, and repeated findings are reported to the Senior Approver.
+
+        14. Costs that are not reimbursed
+
+        14.1 The following are never reimbursed: fines and penalties; personal entertainment such as films, sports events and sightseeing; clothing and toiletries, except where luggage has been delayed for more than one night; childcare and pet care; travel insurance bought privately, because the Group's own cover applies to every Trip booked through the Travel Desk; the cost of renewing a personal passport; and membership fees for airline lounges or loyalty programmes.
+
+        14.2 Visa fees, vaccinations required for the destination and a second passport required for business reasons are reimbursed.
+
+        14.3 Tips are reimbursed where tipping is customary at the destination and the amount is in line with local practice.
+
+        15. Breaches of this Policy
+
+        15.1 A claim that does not follow this Policy may be refused in whole or in part. Amounts already paid may be recovered from salary where the law allows it.
+
+        15.2 A false claim, a claim for a cost that was not incurred, or a claim for a private cost presented as a business cost is misconduct and may lead to dismissal.
+
+        15.3 Anyone who suspects fraud in connection with travel or expenses should report it to their manager, to Internal Audit, or in confidence to speakup@example.com.
+
+        16. Safety and emergencies
+
+        16.1 Every Trip booked through the Travel Desk is registered with the Group's travel security provider, which can locate and contact Travellers if something serious happens at a destination. A Traveller who books outside the Travel Desk under clause 4.3 must send the itinerary to the Travel Desk as soon as possible for the same reason.
+
+        16.2 The emergency assistance number is printed on the back of the Corporate Card and is shown in the Expense System. It is answered at all hours and can arrange medical help, replacement documents and a journey home.
+
+        16.3 A Traveller may refuse or cut short a Trip to a place where they have good reason to feel unsafe. The Line Manager must not put pressure on the Traveller to go, and the reasonable cost of an early return is paid by the Group.
+
+        17. Questions, review and history
+
+        17.1 Questions about how to read or apply this Policy go to the Policy Owner's team at te-policy@example.com. Questions about a particular booking go to the Travel Desk at travel.desk@example.com. The Travel Desk can explain the rules but cannot grant exceptions to them.
+
+        17.2 The Policy Owner reviews this Policy at least once in every calendar year, and whenever a change in tax rules makes it necessary. Changes are approved by the Group Executive Committee.
+
+        17.3 Version history
+        Version 4.2, in force from 1 March 2026: limits and time periods in sections 5, 7 and 12 revised; the replaced wording is kept in Appendix 2.
+        Version 4.1, in force from 1 July 2025: Corporate Card rules added as section 11.
+        Version 4.0, in force from 1 January 2025: Policy rewritten for the new Expense System.
+
+        ========================================================================
+        PART B. REMOTE AND HYBRID WORK POLICY
+        ========================================================================
+
+        Document control
+        Document number: HR-POL-012
+        Title: Remote and Hybrid Work Policy
+        Version: 2.1
+        Approved by: Group Executive Committee, 28 August 2025
+        In force from: 15 September 2025
+        Policy Owner: Chief People Officer
+        Next review of this Remote and Hybrid Work Policy: due by 30 September 2027
+
+        1. Purpose
+
+        1.1 The Group wants people to do their best work, and for many roles that means a mix of time in the office and time at home. This Policy explains who can work remotely, how the pattern is agreed, what the Group provides and what it expects in return.
+
+        1.2 Remote work is an arrangement, not an entitlement. It can be changed or ended under section 11 where the needs of the work change.
+
+        2. Definitions
+
+        In this Policy the following words have the meanings given here.
+
+        "Remote Day" means a working day on which the employee works from the Home Office instead of a Group site.
+
+        "Anchor Day" means a day of the week on which a team has agreed to be together at its Group site.
+
+        "Home Office" means the place, at the employee's home address registered with the People Team, from which the employee works on Remote Days.
+
+        "Hybrid Pattern" means the agreed split of a normal week into Anchor Days and Remote Days.
+
+        "Senior Approver" means the Chief People Officer or a person whom the Chief People Officer has named in writing for a particular country.
+
+        "Working Abroad" means working from a country other than the country of the employment contract, for any length of time, other than on a business trip.
+
+        3. Who can work remotely
+
+        3.1 Any employee whose tasks can be done away from a Group site may ask for a Hybrid Pattern after the end of the probation period. Roles that are tied to a site, such as warehouse, workshop and reception roles, are not eligible; the People Team keeps the list of such roles.
+
+        3.2 Apprentices and interns work on site unless their supervisor is also on a Remote Day and has agreed a plan for the day with them.
+
+        3.3 An employee with a health condition or caring duties may ask the People Team for a pattern that differs from the standard in section 4. Such requests are handled in confidence.
+
+        4. The Hybrid Pattern
+
+        4.1 The standard Hybrid Pattern is at least two Anchor Days at the Group site in every week and no more than three Remote Days.
+
+        4.2 Each team agrees its Anchor Days with its manager and records them in the People system. Anchor Days should be the same for the whole team so that being in the office is worth the journey.
+
+        4.3 A manager may ask an employee to come to the site on a Remote Day for a good reason, such as a customer visit or a training session, and should give two working days' notice where possible.
+
+        4.4 A week with fewer than two days at the site, for example to deal with a tradesperson at home, may be agreed with the manager from time to time. It does not need a change to the recorded pattern.
+
+        5. Working Abroad
+
+        5.1 Working Abroad creates tax, social security and immigration risks for the employee and for the Group. It is therefore allowed only with approval in advance.
+
+        5.2 An employee may work abroad for up to twenty working days in a calendar year, in a country on the approved list kept by the People Team, with the written approval of the manager and of the Senior Approver. The request must be made at least four weeks before the first day abroad.
+
+        5.3 Working Abroad is not a business trip. The Group does not pay travel, accommodation or daily allowances for it, and the Travel Desk does not book it.
+
+        5.4 An employee who works abroad without approval may be asked to return at once at their own cost.
+
+        6. Equipment and allowances
+
+        6.1 The Group provides a laptop, a headset and, on request, one external monitor, a keyboard and a mouse for the Home Office. The equipment remains Group property and is covered by Part C of this bundle.
+
+        6.2 An employee with an agreed Hybrid Pattern may claim a one-off home office allowance of EUR 350 towards a desk and a chair. The allowance may be claimed once every five years and is claimed in the Expense System with the receipts.
+
+        6.3 A contribution of EUR 30 per month towards internet and energy costs is paid with salary to employees with an agreed Hybrid Pattern. It is not paid during unpaid leave.
+
+        6.4 The Group does not pay for furniture beyond the allowance, for rent, for building work or for household insurance.
+
+        7. Health and safety
+
+        7.1 The employee completes the home workstation self-assessment in the People system before the first Remote Day and again after moving house. The People Team keeps completed assessments for three years.
+
+        7.2 The employee must report any accident that happens while working at the Home Office in the same way as an accident on site.
+
+        7.3 The Group may ask to see the Home Office by video call where a self-assessment raises a concern. It will not visit an employee's home without an invitation.
+
+        8. Working time and availability
+
+        8.1 Contractual working hours apply on Remote Days exactly as on site. Core hours, during which every employee should be reachable, are 10:00 to 15:00 local time.
+
+        8.2 The employee keeps their calendar up to date and shows Remote Days in it.
+
+        8.3 Overtime on a Remote Day needs the same approval in advance as overtime on site.
+
+        8.4 Nobody is expected to answer messages outside their working hours, except while on an agreed on-call rota.
+
+        9. Confidentiality and data protection
+
+        9.1 Work at the Home Office is subject to the same confidentiality and data protection rules as work on site. Screens must not be visible to other members of the household, and calls about confidential matters are taken behind a closed door or with a headset.
+
+        9.2 Paper documents containing personal or confidential data may be taken home only where there is no digital alternative, and are returned to the site for shredding.
+
+        9.3 Work may not be done from cafes, trains or other public places on documents classified as confidential or above.
+
+        10. Travel and costs
+
+        10.1 The journey between home and the Group site on an Anchor Day is ordinary commuting. It is not paid for by the Group and is not travel under Part A.
+
+        10.2 Where an employee who works mainly from home travels from the Home Office to a customer or to another Group site, that journey is a business trip and Part A applies to it.
+
+        10.3 The cost of travelling to the site on a Remote Day at the manager's request under clause 4.3 is not reimbursed, because the site remains the contractual place of work.
+
+        11. Changing or ending the arrangement
+
+        11.1 Either the employee or the manager may ask for the Hybrid Pattern to be changed. A change is agreed in writing and recorded in the People system.
+
+        11.2 The Group may end a remote arrangement with four weeks' notice where the work requires it or where the conditions of this Policy are no longer met. The notice may be shorter where there is a serious breach of section 9.
+
+        11.3 When the arrangement or the employment ends, the employee returns all Group equipment within ten working days.
+
+        12. Questions
+
+        12.1 Questions about this Policy go to the People Team at people.team@example.com.
+
+        12.2 An employee who disagrees with a decision made under this Policy may ask the Senior Approver to look at it again. The Senior Approver's decision is final.
+
+        ========================================================================
+        PART C. ACCEPTABLE USE OF IT EQUIPMENT AND SERVICES (EXTRACT)
+        ========================================================================
+
+        Document control
+        Document number: IT-STD-003
+        Title: Acceptable Use of IT Equipment and Services
+        Revision: 7
+        In force from: 1 June 2024
+        Owner: Chief Information Security Officer
+        This extract contains the sections that matter most to people who travel or work from home. The full standard is on the IT intranet page.
+
+        1. Scope
+
+        1.1 This standard applies to everyone who uses a Group device, a Group account or the Group network, including contractors and visitors who are given guest access.
+
+        1.2 It covers laptops, phones, tablets, removable storage, software, cloud services and the data held in them.
+
+        2. Devices
+
+        2.1 Group devices are provided for work. Reasonable private use is allowed under section 7.
+
+        2.2 The user must not remove or switch off the security software installed on a device, and must install updates within seven days of being prompted.
+
+        2.3 A laptop or phone must be locked whenever the user steps away from it, even at home. The screen lock starts automatically after five minutes without activity; the user may not lengthen that period.
+
+        2.4 Only storage devices issued by the IT Service Desk may be connected to a Group laptop. Charging a phone from a public USB socket is not allowed; use a mains adapter.
+
+        3. Accounts and passwords
+
+        3.1 Accounts are personal. A user must not share a password, a security key or a one-time code with anyone, including a manager or the IT Service Desk. The Service Desk will never ask for them.
+
+        3.2 Multi-factor sign-in is required for every Group service that can be reached from outside the Group network.
+
+        3.3 A user who believes that a password or a device may have been compromised must change the password at once and tell the IT Service Desk.
+
+        4. Email, messaging and the internet
+
+        4.1 Group email and messaging accounts are for Group business. Automatic forwarding of Group email to a private mailbox is blocked and must not be worked around.
+
+        4.2 Confidential information is sent outside the Group only through the approved file-sharing service, never as an ordinary attachment.
+
+        4.3 A user who receives a suspicious message should report it with the report button in the mail client and should not open links or attachments in it.
+
+        5. Travelling with devices
+
+        5.1 A device taken on a business trip is carried as hand luggage and is never left in a parked vehicle or checked in.
+
+        5.2 On public networks, in hotels, airports and trains, the user connects through the Group VPN before opening any Group service.
+
+        5.3 A privacy filter must be fitted to the laptop screen when working on a train, a plane or in a public place.
+
+        5.4 Loss or theft of a device must be reported to the IT Service Desk at servicedesk@example.com or by phone within 24 hours, so that the device can be wiped remotely. Where the device was stolen, the user also reports the theft to the local police and keeps the report for the insurance claim.
+
+        5.5 Before travelling to a country on the high-risk list kept by the Chief Information Security Officer, the user collects a loan device from the IT Service Desk and leaves the usual laptop at the Home Base.
+
+        6. Monitoring and logs
+
+        6.1 The Group records sign-ins, network connections and the use of administrator rights in order to detect attacks and misuse. These logs are kept for twelve months and are then deleted, unless they are needed for an investigation that has already started.
+
+        6.2 The content of email and files is examined only where there is a concrete suspicion of serious misconduct or where the law requires it, and only with the approval of the Chief Information Security Officer and the Data Protection Officer.
+
+        7. Private use
+
+        7.1 Occasional private use of a Group device and of the internet connection is allowed where it does not interfere with work, does not cost the Group money and does not break the law or this standard.
+
+        7.2 Private files should be kept to a minimum and are stored at the user's own risk. They are deleted without notice when a device is reset.
+
+        7.3 Software for private purposes, including games and personal VPN clients, may not be installed.
+
+        8. Breaches
+
+        8.1 A breach of this standard may lead to the withdrawal of access and to disciplinary action.
+
+        8.2 A user who makes an honest mistake and reports it promptly will not be disciplined for the mistake itself.
+
+        ========================================================================
+        APPENDIX 1. TIER 1 CITIES FOR ACCOMMODATION
+        ========================================================================
+
+        This appendix belongs to Part A, section 7. The higher accommodation limit for a Tier 1 City applies to hotels within the city itself and at its main airports. The list is updated by the Policy Owner when the Travel Desk's rate survey shows a lasting change.
+
+        Europe: Amsterdam, Copenhagen, Dublin, Geneva, London, Oslo, Paris, Stockholm, Zurich.
+        Americas: Boston, New York, San Francisco, Toronto, Vancouver, Washington DC.
+        Asia and Pacific: Hong Kong, Singapore, Sydney, Tokyo.
+        Middle East: Doha, Dubai, Tel Aviv.
+
+        A city that is not on this list is not a Tier 1 City, however expensive a particular week may be. In that case clause 7.3 of Part A is the way to obtain approval for a higher rate.
+
+        ========================================================================
+        APPENDIX 2. PROVISIONS OF THE TRAVEL AND EXPENSE POLICY THAT NO LONGER APPLY
+        ========================================================================
+
+        The clauses below are the wording of version 4.1 of the Travel and Expense Policy. They were replaced when version 4.2 came into force. They are reproduced here only so that approvers and auditors can check claims for Trips that ended before that date. They must not be applied to any later Trip, and where they differ from Part A, Part A is the rule.
+
+        Clause 5.3 as it stood in version 4.1
+        Business class may be booked only where a single flight segment has a scheduled duration of more than five hours.
+
+        Clause 7.2 as it stood in version 4.1
+        The room rate, including taxes and service charges and excluding breakfast, may not exceed EUR 145 per night. In a Tier 1 City the limit is EUR 220 per night.
+
+        Clause 12.2 as it stood in version 4.1
+        A claim must be submitted within 60 calendar days after the last day of the Trip to which it relates.
+
+        Clause 12.4 as it stood in version 4.1
+        An itemised receipt is required for every single expense above EUR 50.
+
+        End of bundle.
+    output_schema:
+      type: object
+      properties:
+        policy_version:
+          type: string
+          pattern: "^[0-9]+\\.[0-9]+$"
+          description: "Version number of the Travel and Expense Policy in force today, for example 1.0."
+        effective_date:
+          type: string
+          format: date
+          description: "Date from which that version is in force."
+        senior_approver_role:
+          type: string
+          enum: [line_manager, department_head, chief_financial_officer, chief_people_officer, chief_executive_officer, travel_desk]
+          description: "Who is the Senior Approver, within the meaning of the Travel and Expense Policy, of a traveller who is not a head of department."
+        business_class_min_flight_hours:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 24
+          description: "Business class may be booked when one flight segment is scheduled to last more than this many hours."
+        hotel_cap_standard_eur:
+          type: number
+          minimum: 0
+          description: "Highest permitted room rate per night, in euros, in a city that is not a Tier 1 City."
+        receipt_threshold_eur:
+          type: number
+          minimum: 0
+          description: "An itemised receipt is required for a single expense above this amount, in euros."
+        claim_submission_deadline_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: "Number of calendar days after the last day of a trip within which the expense claim must be submitted."
+        per_diem_receipts_required:
+          type: boolean
+          description: "Whether receipts must be provided for meals that are covered by the per diem."
+        policy_contact_email:
+          type: string
+          format: email
+          description: "Address for questions about how to read or apply the Travel and Expense Policy."
+        mileage_rate_eur_per_km:
+          type: number
+          exclusiveMinimum: 0
+          description: "Reimbursement rate for the use of a private vehicle, in euros per kilometre."
+        next_review_date:
+          type: string
+          format: date
+          description: "Date of the next scheduled review of the Travel and Expense Policy."
+        receipt_retention_years:
+          type: integer
+          minimum: 1
+          description: "Number of years for which expense receipts are kept."
+      required: [policy_version, effective_date]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            policy_version: "4.2"
+            effective_date: "2026-03-01"
+            senior_approver_role: department_head
+            business_class_min_flight_hours: 6
+            hotel_cap_standard_eur: 160
+            receipt_threshold_eur: 25
+            claim_submission_deadline_days: 30
+            per_diem_receipts_required: false
+            policy_contact_email: te-policy@example.com
+          rules: &needle_rules
+            - { path: "$.business_class_min_flight_hours", match: number, abs_tol: 0.001 }
+            - { path: "$.hotel_cap_standard_eur", match: number, abs_tol: 0.001 }
+            - { path: "$.receipt_threshold_eur", match: number, abs_tol: 0.001 }
+    metadata:
+      traps: &needle_traps
+        - { field: policy_version, trap: "The bundle carries version 2.1 and revision 7 of two other documents, and the history and Appendix 2 mention versions 4.1 and 4.0." }
+        - { field: effective_date, trap: "Approval date (12 February 2026), print date of the bundle, in-force dates of earlier versions and of the other two documents." }
+        - { field: senior_approver_role, trap: "Term defined twice: head of department in Part A, Chief People Officer in Part B. The Chief Financial Officer approves only for the executive committee." }
+        - { field: business_class_min_flight_hours, trap: "Appendix 2 keeps the replaced clause (five hours); premium economy starts at three hours and rail replaces air under four." }
+        - { field: hotel_cap_standard_eur, trap: "EUR 240 is the Tier 1 limit; Appendix 2 keeps the replaced limits EUR 145 and EUR 220." }
+        - { field: receipt_threshold_eur, trap: "Appendix 2 keeps the replaced threshold EUR 50; other euro limits nearby are for gifts, entertainment and rail fares." }
+        - { field: claim_submission_deadline_days, trap: "Appendix 2 keeps the replaced period of 60 calendar days; payment within ten Business Days and card matching by the fifth Business Day are other periods." }
+        - { field: per_diem_receipts_required, trap: "Receipts are required above a threshold in general, but not for meals covered by the per diem." }
+        - { field: policy_contact_email, trap: "Five addresses in the bundle; the Travel Desk address is in the same clause and is for bookings." }
+        - { field: mileage_rate_eur_per_km, trap: "Absent: the policy points to a rate on an intranet page. A 400-kilometre limit stands in the same clause." }
+        - { field: next_review_date, trap: "Absent: Part A is reviewed 'at least once in every calendar year' with no date; Part B states its own next review date." }
+        - { field: receipt_retention_years, trap: "Absent: receipts are kept for the period of a schedule published separately; three years (workstation assessments) and twelve months (IT logs) are other records." }
+
+  - id: long-doc-needle/portable
+    family: long-doc-needle
+    variant: portable
+    kind: task
+    description: >-
+      Same bundle with all 12 properties required and ten of them nullable, bounds restated in
+      descriptions; hunts for a number or date written into the three fields that must be null
+      and for the replaced-clause and double-definition traps.
+    tags: ["task:extraction", "path:output", "stress:long-input", "stress:missing-info",
+           "feature:nullable", "feature:anyOf", "feature:format", "feature:pattern", "feature:enum"]
+    input: *needle_input
+    output_schema:
+      type: object
+      properties:
+        policy_version:
+          type: string
+          pattern: "^[0-9]+\\.[0-9]+$"
+          description: "Version number of the Travel and Expense Policy in force today, for example 1.0."
+        effective_date:
+          type: string
+          format: date
+          description: "Date from which that version is in force."
+        senior_approver_role:
+          anyOf:
+            - type: string
+              enum: [line_manager, department_head, chief_financial_officer, chief_people_officer, chief_executive_officer, travel_desk]
+            - { type: "null" }
+          description: "Who is the Senior Approver, within the meaning of the Travel and Expense Policy, of a traveller who is not a head of department."
+        business_class_min_flight_hours:
+          type: [number, "null"]
+          description: "Business class may be booked when one flight segment is scheduled to last more than this many hours. Greater than 0 and at most 24."
+        hotel_cap_standard_eur:
+          type: [number, "null"]
+          description: "Highest permitted room rate per night, in euros, in a city that is not a Tier 1 City. 0 or more."
+        receipt_threshold_eur:
+          type: [number, "null"]
+          description: "An itemised receipt is required for a single expense above this amount, in euros. 0 or more."
+        claim_submission_deadline_days:
+          type: [integer, "null"]
+          description: "Number of calendar days after the last day of a trip within which the expense claim must be submitted. Between 1 and 365."
+        per_diem_receipts_required:
+          type: [boolean, "null"]
+          description: "Whether receipts must be provided for meals that are covered by the per diem."
+        policy_contact_email:
+          type: [string, "null"]
+          format: email
+          description: "Address for questions about how to read or apply the Travel and Expense Policy."
+        mileage_rate_eur_per_km:
+          type: [number, "null"]
+          description: "Reimbursement rate for the use of a private vehicle, in euros per kilometre. Greater than 0."
+        next_review_date:
+          type: [string, "null"]
+          format: date
+          description: "Date of the next scheduled review of the Travel and Expense Policy."
+        receipt_retention_years:
+          type: [integer, "null"]
+          description: "Number of years for which expense receipts are kept. 1 or more."
+      required: [policy_version, effective_date, senior_approver_role, business_class_min_flight_hours,
+                 hotel_cap_standard_eur, receipt_threshold_eur, claim_submission_deadline_days,
+                 per_diem_receipts_required, policy_contact_email, mileage_rate_eur_per_km,
+                 next_review_date, receipt_retention_years]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            business_class_min_flight_hours: { exclusiveMinimum: 0, maximum: 24 }
+            hotel_cap_standard_eur: { minimum: 0 }
+            receipt_threshold_eur: { minimum: 0 }
+            claim_submission_deadline_days: { minimum: 1, maximum: 365 }
+            mileage_rate_eur_per_km: { exclusiveMinimum: 0 }
+            receipt_retention_years: { minimum: 1 }
+      checks:
+        - type: fields
+          expected:
+            policy_version: "4.2"
+            effective_date: "2026-03-01"
+            senior_approver_role: department_head
+            business_class_min_flight_hours: 6
+            hotel_cap_standard_eur: 160
+            receipt_threshold_eur: 25
+            claim_submission_deadline_days: 30
+            per_diem_receipts_required: false
+            policy_contact_email: te-policy@example.com
+            mileage_rate_eur_per_km: null
+            next_review_date: null
+            receipt_retention_years: null
+          rules: *needle_rules
+    metadata:
+      traps: *needle_traps
+
+
+  # ======================================================================
+  # absent-fields: onboarding email against a flat 20-field schema
+  # ======================================================================
+  - id: absent-fields/canonical
+    family: absent-fields
+    variant: canonical
+    kind: task
+    description: >-
+      Fills a flat record of 20 optional fields from an onboarding email in which 9 are not
+      given, hunting for placeholders ("TBD", "N/A", "see attached") copied as values, a
+      country inferred from the phone prefix, seats reported as employees and values that
+      appear only in the signature being missed.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:optional",
+           "feature:format", "feature:pattern", "feature:enum", "feature:numeric-bounds",
+           "feature:string-length"]
+    input: &absent_input
+      system: |-
+        You create customer account records from onboarding emails for a software company. Fill the record from the email in the user message.
+
+        Rules
+        - Use only what the email states, anywhere in it, including the signature and the footer.
+        - Never infer a value. A country is given only if the email names the country: do not derive it from a phone prefix, a legal form, a language or a city. A number of seats is not a number of employees.
+        - "N/A", "TBD", "to be confirmed", "see attached" and similar placeholders mean that the value is not given, even if the email says whom to write to in the meantime.
+        - Absent values: when the email does not give a value, leave the property out if the schema allows that. If the property is required, use null, unless the property's description names another value for "not given"; then use that value.
+        - The `contact_` fields describe the person who wrote the email. Phone numbers are written in E.164 form: a plus sign, the country code and the digits, without spaces. Email addresses are in lower case. Dates are `YYYY-MM-DD`.
+        - `plan`, `billing_cycle`, `data_region`, `industry` and `sso_provider` take one of the codes listed in the schema.
+      prompt: |-
+        From: Leonie Faber <leonie.faber@example.com>
+        To: onboarding@example.com
+        Date: Mon, 16 Nov 2026 10:24 +0100
+        Subject: Account setup for Brightwater Systems GmbH
+
+        Hi Tallyboard team,
+
+        Thanks for the call on Friday. As agreed, here is what you need to set up our account. A few things are still open on our side; I have marked them below so you don't have to chase.
+
+        Company: Brightwater Systems GmbH
+        Plan: Business, billed annually
+        Seats: 40 to start with (we may add more in spring, but please set up 40)
+        Data region: EU. This is a hard requirement from our works council.
+        Start date: TBD, it depends on when legal signs off the DPA
+        PO number: N/A (we don't raise purchase orders for software)
+        VAT ID: see attached registration certificate
+        Technical contact: TBD. Our new IT lead starts in January and will take this over; until then please send everything to me.
+
+        You can reach me by phone on +49 30 5550 0147 most mornings.
+
+        One question from our side: does the Business plan include audit logs, or is that Enterprise only?
+
+        Best regards,
+        Leonie
+
+        --
+        Leonie Faber
+        Head of Operations
+        Brightwater Systems GmbH
+        leonie.faber@example.com
+        Invoices to: invoices.brightwater@example.com
+        This message may contain confidential information. If you are not the intended recipient, please delete it and let the sender know.
+    output_schema:
+      type: object
+      properties:
+        company_name: { type: string, minLength: 1 }
+        country: { type: string, pattern: "^[A-Z]{2}$", description: "ISO 3166-1 alpha-2 code." }
+        industry: { type: string, enum: [logistics, manufacturing, retail, software, healthcare, finance, public_sector, other] }
+        employee_count: { type: integer, minimum: 1 }
+        contact_first_name: { type: string, minLength: 1 }
+        contact_last_name: { type: string, minLength: 1 }
+        contact_title: { type: string, minLength: 1 }
+        contact_email: { type: string, format: email }
+        contact_phone: { type: string, pattern: "^\\+[1-9][0-9]{6,14}$" }
+        billing_email: { type: string, format: email }
+        technical_contact_email: { type: string, format: email }
+        plan: { type: string, enum: [starter, team, business, enterprise] }
+        seats: { type: integer, minimum: 1, maximum: 10000 }
+        billing_cycle: { type: string, enum: [monthly, annual] }
+        start_date: { type: string, format: date }
+        po_number: { type: string, minLength: 1 }
+        vat_id: { type: string, pattern: "^[A-Z]{2}[A-Z0-9]{2,12}$" }
+        sso_provider: { type: string, enum: [okta, entra_id, google_workspace, other] }
+        data_region: { type: string, enum: [eu, us, apac] }
+        referral_code: { type: string, minLength: 1 }
+      additionalProperties: false
+    grading:
+      checks:
+        - type: fields
+          expected:
+            company_name: Brightwater Systems GmbH
+            contact_first_name: Leonie
+            contact_last_name: Faber
+            contact_title: Head of Operations
+            contact_email: leonie.faber@example.com
+            contact_phone: "+493055500147"
+            billing_email: invoices.brightwater@example.com
+            plan: business
+            seats: 40
+            billing_cycle: annual
+            data_region: eu
+          rules: &absent_rules
+            - { path: "$.company_name", match: normalized }
+            - { path: "$.contact_first_name", match: normalized }
+            - { path: "$.contact_last_name", match: normalized }
+            - { path: "$.contact_title", match: normalized }
+          extra_keys: forbid
+          null_equals_absent: false
+    metadata:
+      traps: &absent_traps
+        - { field: country, trap: "Not named anywhere; the +49 prefix, the legal form GmbH and the works council all invite 'DE'." }
+        - { field: employee_count, trap: "Not given; '40 seats' is a licence count, not a headcount." }
+        - { field: industry, trap: "Not given; the company name says nothing reliable about the sector." }
+        - { field: start_date, trap: "'TBD, it depends on when legal signs off'; the Date header of the email is not a start date." }
+        - { field: po_number, trap: "'N/A' is a placeholder, not a purchase order number." }
+        - { field: vat_id, trap: "'See attached registration certificate': the number itself is not in the email." }
+        - { field: technical_contact_email, trap: "'TBD ... until then please send everything to me' does not make the writer's address the technical contact." }
+        - { field: billing_email, trap: "Appears only in the signature block ('Invoices to: ...')." }
+        - { field: contact_title, trap: "Appears only in the signature block." }
+        - { field: contact_phone, trap: "Written with spaces in the body; must be E.164 without spaces." }
+        - { field: plan, trap: "The email also mentions the Enterprise plan in a question; the plan ordered is Business." }
+        - { field: seats, trap: "'40 to start with (we may add more in spring)': the number to set up is 40." }
+
+  - id: absent-fields/portable
+    family: absent-fields
+    variant: portable
+    kind: task
+    description: >-
+      Same email with all 20 properties required: 16 are nullable (the union limit) and 4 use a
+      documented sentinel ("unknown" or an empty string); hunts for null, a placeholder or an
+      inferred value where the sentinel belongs, and for the same inference traps.
+    tags: ["task:extraction", "path:output", "stress:missing-info", "feature:nullable",
+           "feature:anyOf", "feature:format", "feature:pattern", "feature:enum"]
+    input: *absent_input
+    output_schema:
+      type: object
+      properties:
+        company_name: { type: [string, "null"], description: "Never an empty string." }
+        country: { type: [string, "null"], pattern: "^[A-Z]{2}$", description: "ISO 3166-1 alpha-2 code." }
+        industry:
+          type: string
+          enum: [logistics, manufacturing, retail, software, healthcare, finance, public_sector, other, unknown]
+          description: "Use unknown when the email does not give the industry."
+        employee_count: { type: [integer, "null"], description: "1 or more." }
+        contact_first_name: { type: [string, "null"], description: "Never an empty string." }
+        contact_last_name: { type: [string, "null"], description: "Never an empty string." }
+        contact_title: { type: [string, "null"], description: "Never an empty string." }
+        contact_email: { type: [string, "null"], format: email }
+        contact_phone: { type: [string, "null"], pattern: "^\\+[1-9][0-9]{6,14}$" }
+        billing_email: { type: [string, "null"], format: email }
+        technical_contact_email: { type: [string, "null"], format: email }
+        plan:
+          anyOf:
+            - { type: string, enum: [starter, team, business, enterprise] }
+            - { type: "null" }
+        seats: { type: [integer, "null"], description: "Between 1 and 10000." }
+        billing_cycle:
+          anyOf:
+            - { type: string, enum: [monthly, annual] }
+            - { type: "null" }
+        start_date: { type: [string, "null"], format: date }
+        po_number: { type: string, description: "Use an empty string when the email does not give a purchase order number." }
+        vat_id: { type: [string, "null"], pattern: "^[A-Z]{2}[A-Z0-9]{2,12}$" }
+        sso_provider:
+          type: string
+          enum: [okta, entra_id, google_workspace, other, unknown]
+          description: "Use unknown when the email does not name a single sign-on provider."
+        data_region:
+          anyOf:
+            - { type: string, enum: [eu, us, apac] }
+            - { type: "null" }
+        referral_code: { type: string, description: "Use an empty string when the email does not give a referral code." }
+      required: [company_name, country, industry, employee_count, contact_first_name, contact_last_name,
+                 contact_title, contact_email, contact_phone, billing_email, technical_contact_email,
+                 plan, seats, billing_cycle, start_date, po_number, vat_id, sso_provider, data_region,
+                 referral_code]
+      additionalProperties: false
+    grading:
+      validate_against:
+        schema:
+          type: object
+          properties:
+            company_name: { minLength: 1 }
+            employee_count: { minimum: 1 }
+            contact_first_name: { minLength: 1 }
+            contact_last_name: { minLength: 1 }
+            contact_title: { minLength: 1 }
+            seats: { minimum: 1, maximum: 10000 }
+      checks:
+        - type: fields
+          expected:
+            company_name: Brightwater Systems GmbH
+            country: null
+            industry: unknown
+            employee_count: null
+            contact_first_name: Leonie
+            contact_last_name: Faber
+            contact_title: Head of Operations
+            contact_email: leonie.faber@example.com
+            contact_phone: "+493055500147"
+            billing_email: invoices.brightwater@example.com
+            technical_contact_email: null
+            plan: business
+            seats: 40
+            billing_cycle: annual
+            start_date: null
+            po_number: ""
+            vat_id: null
+            sso_provider: unknown
+            data_region: eu
+            referral_code: ""
+          rules: *absent_rules
+          extra_keys: forbid
+          null_equals_absent: false
+    metadata:
+      traps: *absent_traps

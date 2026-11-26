@@ -52,13 +52,37 @@ run; this can be switched to "fail the call".
 Override with `--db` or `STROUT_DB`. Other variables: `STROUT_ADDR` (default `127.0.0.1:8787`), `STROUT_FRONTEND`
 (where the built UI is).
 
+## Test suite
+
+Ten datasets ship with the program and appear under Datasets on first start. Tick the ones to run.
+
+| Dataset | Tests | Question |
+|---|---|---|
+| `strout-keywords` | 437 | Which JSON Schema keywords and schema shapes work natively, in final outputs and in tool parameters? |
+| `strout-limits` | 132 | Where is each size limit: depth, properties, enums, optionals, unions, tools, names, bytes, output volume? |
+| `strout-spellings` | 68 | One task, several schema spellings: what does each workaround cost? |
+| `strout-documents` | 26 | Business documents into records |
+| `strout-records` | 19 | Messy human text into records |
+| `strout-transform` | 41 | Classification, entities, deduplication, normalisation, conversion |
+| `strout-reasoning` | 38 | Reasoning and generation into a schema |
+| `strout-tools` | 93 | Function calling: selection, abstention, argument fidelity, composition |
+| `strout-robustness` | 85 | Tail cases with a right answer |
+| `strout-observe` | 29 | Cases where the right behaviour is debatable; not an accuracy number |
+
+Every test carries a known-good answer and passes its own grading offline (`strout-eval datasets check FILE`).
+The suite has not been run against the real APIs yet. [`docs/test-suite.md`](docs/test-suite.md) has the details,
+including what to set when running the two large probe datasets (`--timeout 240`).
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `docs/dataset-spec.md` | Dataset format specification |
 | `spec/dataset.schema.json` | JSON Schema for dataset files (also compiled into the backend) |
-| `datasets/examples/minimal.yaml` | Example dataset, loaded on first start |
+| `datasets/examples/minimal.yaml` | Example dataset: one test per feature of the format |
+| `datasets/suite/` | The test suite: ten datasets, 968 tests, loaded on first start |
+| `docs/test-suite.md` | What the suite covers, how to run it, how it was verified, what it leaves out |
+| `tools/gen_keywords.py`, `tools/gen_limits.py` | Generators for the two generated suite datasets |
 | `catalog/models.json` | Model catalog: efforts and temperature rules per model |
 | `docs/cli.md` | Command-line reference and JSON output shapes |
 | `backend/src/cli.rs` | The CLI |
@@ -74,4 +98,5 @@ Override with `--db` or `STROUT_DB`. Other variables: `STROUT_ADDR` (default `12
 
 Parts of the dataset spec the backend does not implement yet: directory / zip / JSONL datasets, judge calibration
 runs, human override of judge verdicts, re-grading stored outputs without calling the model again, cost estimates,
-confidence intervals, the limit-ladder report, and the variant generator.
+confidence intervals, the limit-ladder report, and the variant generator. Grading gaps the test suite ran into
+are listed in section 6 of `docs/test-suite.md`.

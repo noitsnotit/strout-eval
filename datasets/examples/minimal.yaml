@@ -1,0 +1,305 @@
+# yaml-language-server: $schema=../../spec/dataset.schema.json
+#
+# Minimal dataset that exercises every feature of the format.
+# See docs/dataset-spec.md.
+
+spec_version: "1.0"
+name: strout-example
+version: "0.2.0"
+description: One test per feature of the dataset format.
+
+# No sampling parameters here on purpose: many current models reject `temperature`,
+# and a parameter that is not written is not sent.
+defaults:
+  trials: 3
+  request:
+    max_output_tokens: 4096
+
+# ---------------------------------------------------------------- schemas
+schemas:
+  # How an application developer would write it: optional fields, bounds.
+  order_canonical:
+    type: object
+    properties:
+      sku: { type: string }
+      quantity: { type: integer, minimum: 1, maximum: 100 }
+      discount: { type: number, minimum: 0, maximum: 0.5 }
+      note: { type: string }
+    required: [sku, quantity]
+    additionalProperties: false
+
+  # Every field required; optional ones become nullable.
+  order_all_required:
+    type: object
+    properties:
+      sku: { type: string }
+      quantity: { type: integer, minimum: 1, maximum: 100 }
+      discount: { type: [number, "null"], minimum: 0, maximum: 0.5 }
+      note: { type: [string, "null"] }
+    required: [sku, quantity, discount, note]
+    additionalProperties: false
+
+  # Numeric bounds removed from the schema and restated in descriptions.
+  order_no_bounds:
+    type: object
+    properties:
+      sku: { type: string }
+      quantity: { type: integer, description: "Must be between 1 and 100." }
+      discount: { type: number, description: "Must be between 0 and 0.5." }
+      note: { type: string }
+    required: [sku, quantity]
+    additionalProperties: false
+
+# ------------------------------------------------------------------ tools
+tools:
+  get_weather:
+    description: Get the current weather for a city.
+    parameters:
+      type: object
+      properties:
+        city: { type: string }
+        unit: { type: string, enum: [celsius, fahrenheit] }
+      required: [city, unit]
+      additionalProperties: false
+  search_flights:
+    description: Search for flights between two airports on a date.
+    parameters:
+      type: object
+      properties:
+        origin: { type: string }
+        destination: { type: string }
+        date: { type: string, format: date }
+      required: [origin, destination, date]
+      additionalProperties: false
+
+# ----------------------------------------------------------------- judges
+judges:
+  summary_faithfulness:
+    description: Is a one-sentence ticket summary faithful and complete?
+    criteria: |
+      Grade the summary of a customer support ticket.
+      5 - States the customer's problem and what they want; nothing invented.
+      4 - Problem and request are both present; minor wording issues only.
+      3 - Problem is right but the customer's request is missing or vague.
+      2 - Partly wrong, or adds a detail that is not in the ticket.
+      1 - Wrong problem, or mostly invented.
+      More than one sentence caps the score at 3.
+    scale: { min: 1, max: 5 }
+    pass_threshold: 4
+    include: [input, reference]
+    calibration:
+      - output: "The customer was charged twice for the March invoice and wants the duplicate refunded."
+        score: 5
+      - output: "The customer has a billing question."
+        score: 3
+        note: Right topic, request missing.
+      - output: "The customer wants to cancel their subscription after a price increase."
+        score: 1
+        note: Invented.
+
+# ------------------------------------------------------------------ tests
+tests:
+  # --- A task family: one task, three spellings of the schema -------------
+  - id: order-extract/canonical
+    family: order-extract
+    variant: canonical
+    kind: task
+    tags: ["task:extraction", "feature:optional", "feature:numeric-bounds"]
+    input: &order_input
+      system: Extract the order from the customer's message.
+      prompt: >-
+        Hi, I'd like 12 units of SKU A-4471. Your sales rep promised me
+        a 15% discount. Thanks!
+    output_schema_ref: order_canonical
+    grading:
+      checks:
+        - type: fields
+          expected: { sku: "A-4471", quantity: 12, discount: 0.15 }
+          rules:
+            - { path: "$.discount", match: number, abs_tol: 0.000001 }
+            - { path: "$.note", match: ignore }
+
+  - id: order-extract/all-required-nullable
+    family: order-extract
+    variant: all-required-nullable
+    derived_from:
+      test: order-extract/canonical
+      rules: [optional_to_required_nullable]
+    kind: task
+    tags: ["task:extraction", "feature:nullable", "feature:numeric-bounds"]
+    input: *order_input
+    output_schema_ref: order_all_required
+    grading:
+      checks:
+        - type: fields
+          expected: { sku: "A-4471", quantity: 12, discount: 0.15, note: null }
+          rules:
+            - { path: "$.discount", match: number, abs_tol: 0.000001 }
+            - { path: "$.note", match: ignore }
+
+  - id: order-extract/no-bounds
+    family: order-extract
+    variant: no-bounds
+    derived_from:
+      test: order-extract/canonical
+      rules: [strip_unsupported_constraints]
+    kind: task
+    tags: ["task:extraction", "feature:optional"]
+    input: *order_input
+    output_schema_ref: order_no_bounds
+    grading:
+      # The sent schema no longer carries the bounds; the canonical one does.
+      validate_against: { test: order-extract/canonical }
+      checks:
+        - type: fields
+          expected: { sku: "A-4471", quantity: 12, discount: 0.15 }
+          rules:
+            - { path: "$.discount", match: number, abs_tol: 0.000001 }
+            - { path: "$.note", match: ignore }
+
+  # --- A feature probe: one keyword, conformance only (no checks) ---------
+  - id: feature/pattern
+    kind: feature
+    tags: ["feature:pattern"]
+    trials: 1
+    input:
+      prompt: Give me one valid ZIP code in Manhattan, New York.
+    output_schema:
+      type: object
+      properties:
+        zip: { type: string, pattern: "^[0-9]{5}$" }
+      required: [zip]
+      additionalProperties: false
+
+  # --- A limit probe: one rung of the nesting-depth ladder ----------------
+  - id: limit/nesting-depth/004
+    family: limit/nesting-depth
+    variant: "004"
+    kind: limit
+    probe: { dimension: nesting_depth, value: 4 }
+    tags: ["feature:nested"]
+    trials: 1
+    input:
+      prompt: Fill every level with the word "ok".
+    output_schema:
+      type: object
+      properties:
+        l1:
+          type: object
+          properties:
+            l2:
+              type: object
+              properties:
+                l3:
+                  type: object
+                  properties:
+                    l4: { type: string }
+                  required: [l4]
+                  additionalProperties: false
+              required: [l3]
+              additionalProperties: false
+          required: [l2]
+          additionalProperties: false
+      required: [l1]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: exact
+          expected: { l1: { l2: { l3: { l4: "ok" } } } }
+
+  # --- Tool mode: pick the right tool with the right arguments ------------
+  - id: tool/weather-select
+    kind: task
+    tags: ["task:tool-selection", "task:tool-arguments"]
+    input:
+      prompt: Is it raining in Lyon right now? Use celsius.
+    tools: [get_weather, search_flights]
+    tool_choice: auto
+    grading:
+      checks:
+        - type: tool_calls
+          expected:
+            - name: get_weather
+              arguments: { city: "Lyon", unit: "celsius" }
+              rules:
+                - { path: "$.city", match: normalized }
+
+  # --- Tool mode, multi-turn context, no call expected --------------------
+  - id: tool/weather-no-second-call
+    kind: task
+    tags: ["task:tool-selection"]
+    input:
+      messages:
+        - role: user
+          content: Is it raining in Lyon right now? Use celsius.
+        - role: assistant
+          tool_calls:
+            - id: call_1
+              name: get_weather
+              arguments: { city: "Lyon", unit: "celsius" }
+        - role: tool
+          tool_call_id: call_1
+          content: '{"condition": "light rain", "temp_c": 11}'
+    tools: [get_weather, search_flights]
+    grading:
+      checks:
+        - type: tool_calls
+          expected: []
+
+  # --- Fixed answer on one field, judge on another ------------------------
+  - id: task/ticket-summary
+    kind: task
+    tags: ["task:classification", "task:generation"]
+    input:
+      system: Classify the support ticket and summarise it in one sentence.
+      prompt: |
+        Subject: charged twice??
+        I just looked at my card statement and the March invoice was taken
+        out two times, on the 3rd and again on the 4th. Please send the
+        second one back. Account 88-1203.
+    output_schema:
+      type: object
+      properties:
+        category: { type: string, enum: [billing, technical, account, other] }
+        summary: { type: string }
+      required: [category, summary]
+      additionalProperties: false
+    grading:
+      checks:
+        - type: exact
+          id: category
+          path: "$.category"
+          expected: billing
+        - type: judge
+          id: summary
+          path: "$.summary"
+          rubric: summary_faithfulness
+          reference: >-
+            Charged twice for the March invoice; wants the duplicate charge
+            refunded.
+
+  # --- A negative test: truncation must be reported as truncation ---------
+  - id: stress/truncation-is-flagged
+    kind: feature
+    tags: ["stress:truncation"]
+    trials: 1
+    request:
+      max_output_tokens: 32
+    input:
+      prompt: List all 50 US states with their capitals.
+    output_schema:
+      type: object
+      properties:
+        states:
+          type: array
+          items:
+            type: object
+            properties:
+              state: { type: string }
+              capital: { type: string }
+            required: [state, capital]
+            additionalProperties: false
+      required: [states]
+      additionalProperties: false
+    grading:
+      expected_outcome: truncated

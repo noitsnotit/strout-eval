@@ -1,0 +1,120 @@
+{
+  "checked": "2026-11-26",
+  "about": "Hand-maintained from the providers' developer documentation. The backend embeds this file at build time; edit it and rebuild when models change. Fields: efforts = reasoning effort values the model accepts; default_effort = what applies when none is sent (null = not stated); temperature = never | effort_none (only when effort is 'none') | always | unknown; forced_tool_choice = false when tool_choice 'required' or a named tool is rejected (null = not stated).",
+  "providers": {
+    "openai": {
+      "effort_path": ["reasoning", "effort"],
+      "caveats": [
+        "Temperature rules are not stated on OpenAI's model pages. They follow the promptfoo and Inspect AI documentation: sampling parameters are accepted only at reasoning effort 'none'.",
+        "Reasoning tokens count toward max_output_tokens. OpenAI's reasoning guide suggests reserving at least 25,000 tokens for reasoning plus output."
+      ],
+      "models": [
+        {
+          "id": "gpt-6.2-astra",
+          "name": "GPT-6.2 Astra",
+          "blurb": "Flagship",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": null,
+          "temperature": "never",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": ["Rejects effort 'none'.", "Levels read from 'low to max effort' on the models page; the default is not stated."],
+          "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "blurb": "Balanced cost and capability",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": null,
+          "temperature": "never",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": ["Rejects effort 'none'.", "Levels read from 'low to max effort' on the models page; the default is not stated."],
+          "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "blurb": "Fast and efficient",
+          "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default_effort": "medium",
+          "temperature": "effort_none",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": [],
+          "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+        },
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "blurb": "Lowest cost and latency",
+          "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
+          "default_effort": "medium",
+          "temperature": "effort_none",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": [],
+          "source": "https://developers.openai.com/api/docs/models/gpt-6-luna"
+        }
+      ]
+    },
+    "anthropic": {
+      "effort_path": ["output_config", "effort"],
+      "caveats": [
+        "Temperature is not mentioned on the Anthropic pages that were read. Inspect AI's documentation says current Anthropic models reject sampling parameters, so it is marked 'never' here.",
+        "max_tokens caps thinking plus the reply. Leave room for thinking, especially at xhigh and max."
+      ],
+      "models": [
+        {
+          "id": "claude-fable-5-2",
+          "name": "Claude Fable 5.2",
+          "blurb": "Most capable",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": "high",
+          "temperature": "never",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": ["Adaptive thinking is always on."],
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort"
+        },
+        {
+          "id": "claude-opus-5-5",
+          "name": "Claude Opus 5.5",
+          "blurb": "Recommended starting point",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": "medium",
+          "temperature": "never",
+          "forced_tool_choice": false,
+          "max_output_tokens": 128000,
+          "notes": ["Adaptive thinking is always on; thinking 'disabled' is rejected at every effort.", "Forced tool use returns an error."],
+          "source": "https://platform.claude.com/docs/en/models/opus-5-5/overview"
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "name": "Claude Sonnet 5.5",
+          "blurb": "Speed and intelligence",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": "high",
+          "temperature": "never",
+          "forced_tool_choice": false,
+          "max_output_tokens": 128000,
+          "notes": ["Thinking 'between_tools' is rejected at xhigh and max.", "Forced tool use returns an error."],
+          "source": "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Claude Haiku 5.5",
+          "blurb": "Fastest",
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "default_effort": "medium",
+          "temperature": "never",
+          "forced_tool_choice": null,
+          "max_output_tokens": 128000,
+          "notes": ["Thinking is on by default; 'disabled' is rejected at xhigh and max."],
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort"
+        }
+      ]
+    }
+  }
+}

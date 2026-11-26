@@ -1,0 +1,28 @@
+# Working with strout-eval
+
+strout-eval evaluates how model APIs handle structured outputs (JSON-schema outputs and strict tool calls).
+
+Use the CLI. It shares its database with the web UI, so what you run is visible there too.
+
+```sh
+strout-eval models --json                       # models, the efforts each accepts, whether it takes temperature
+strout-eval datasets --json                     # datasets; `datasets show NAME` lists tests
+strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5 --json
+strout-eval show grp_XXXX --json                # runs, per-test results, failures (with result ids)
+strout-eval result 23 --part verdict            # why one trial got its outcome
+```
+
+- Model spec: `provider/model[:effort[,effort...]][@template][#key-name]`. Each effort is a separate run.
+- Repeat `-d` to run several datasets in one evaluation. Test ids in results are `<dataset name>/<test id>`.
+- `run` blocks until done. JSON goes to stdout; progress and errors go to stderr. Exit `1` means the command failed,
+  `2` means a run was below `--fail-under`.
+- `mock/mock-strong`, `mock/mock-weak` and `mock/mock-reasoning` call nothing and need no key. Use them to check a
+  command before spending tokens. Their results say nothing about real models.
+- Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Do not print them or write them to files.
+- A real run spends the user's API credit: calls = tests x trials x runs. Check the count with a small `--trials`
+  and `--kind`/`--tag` filter first.
+
+Reference: `docs/cli.md` (commands and JSON shapes), `docs/dataset-spec.md` (dataset format and outcomes),
+`catalog/models.json` (what each model accepts; hand-maintained from provider docs).
+
+Building: `cargo build` in `backend/`, `npm run build` in `frontend/`. Tests: `cargo test` in `backend/`.

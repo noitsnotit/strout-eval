@@ -1,0 +1,135 @@
+# strout-eval command line
+
+The `strout-eval` binary is both the web server and a CLI. Every CLI command calls the same code the web UI's API
+calls and uses the same database, so an evaluation started from the shell shows up in the UI and the other way round.
+
+- Add `--json` to any command for JSON on stdout. Progress and errors go to stderr.
+- Exit status: `0` success, `1` error (message on stderr, and `{"error": ...}` on stdout with `--json`),
+  `2` a run fell below `--fail-under`, `130` interrupted.
+- API keys come from the environment: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. Extra named keys:
+  `OPENAI_API_KEY_WORK` is the key named `work`, and `OPENAI_BASE_URL_WORK` is its endpoint.
+- Database: `--db FILE`, else `$STROUT_DB`, else `~/.strout-eval/strout-eval.sqlite`.
+
+## Install
+
+```sh
+cd frontend && npm install && npm run build   # only needed for the web UI
+cd ../backend && cargo install --path .       # puts strout-eval in ~/.cargo/bin
+```
+
+Without installing, `cargo run --release -- <command>` from `backend/` does the same.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `strout-eval` or `strout-eval serve [--addr HOST:PORT]` | Start the web UI and HTTP API |
+| `strout-eval providers` | Which API keys were found in the environment |
+| `strout-eval models [-p PROVIDER]` | The model catalog: efforts each model accepts, its default, whether it takes temperature |
+| `strout-eval models enable\|disable PROVIDER MODEL` | Switch a model on or off for the model picker |
+| `strout-eval models add PROVIDER MODEL` | Add a model id that is not in the catalog |
+| `strout-eval templates` | List request templates |
+| `strout-eval templates add -p PROVIDER -n NAME --params JSON [-m MODEL]...` | Add a template |
+| `strout-eval templates remove ID` | Remove a template |
+| `strout-eval datasets` | List datasets |
+| `strout-eval datasets show DATASET` | A dataset's tests |
+| `strout-eval datasets add FILE` | Validate a YAML or JSON dataset and save it |
+| `strout-eval run -d DATASET... -m SPEC...` | Run an evaluation and wait for it |
+| `strout-eval evals` | List evaluations, newest first |
+| `strout-eval show ID [--full]` | One evaluation: runs, per-test results, failures |
+| `strout-eval result RESULT_ID [--part P]` | One trial in detail |
+| `strout-eval delete ID` | Delete an evaluation or a single run |
+
+`DATASET` is a dataset id or name; a name resolves to its newest version.
+
+## Running an evaluation
+
+```sh
+strout-eval run -d strout-example \
+  -m openai/gpt-6-luna:low,high \
+  -m anthropic/claude-haiku-5-5@roomy \
+  --judge anthropic/claude-opus-5-5 \
+  --trials 3 --json
+```
+
+Repeat `-d` to run several datasets together in one evaluation: `-d strout-example -d my-tools`. Their tests are
+pooled into each run, and a test is addressed as `<dataset name>/<test id>`, so two datasets can use the same test
+ids. Two versions of the same dataset cannot share an evaluation; run them separately and compare.
+
+A model spec is `provider/model[:effort[,effort...]][@template][#key-name]`.
+
+- Each effort becomes its own run, so `:low,high` is two runs of the same model.
+- Leave the effort out to use the model's default. An effort the catalog does not list for the model is rejected
+  before anything is sent.
+- `@template` applies a request template by name. Template parameters are merged first, then the effort.
+- `#key-name` picks a named key; without it the provider's first key is used.
+
+Options: `--kind` and `--tag` (repeatable) filter tests; `--trials`, `--concurrency`, `--rps`, `--retries`,
+`--timeout`, `--max-output-tokens`, `--temperature`; `--non-strict` runs the baseline without schema enforcement;
+`--fail-on-unsupported` fails a call instead of dropping a refused `temperature`; `--fail-under RATE` exits `2`
+when any run's success rate is below `RATE`.
+
+`run` blocks until every run finishes, printing one progress line to stderr whenever counts change. Ctrl-C stops
+new requests, waits for those in flight, and still prints the results so far.
+
+## Output of `run` and `show` with `--json`
+
+```json
+{
+  "evaluation_id": "grp_6a51c7b7",
+  "dataset": "strout-example",
+  "runs": [
+    {
+      "id": "run_7f5f056d00",
+      "label": "mock/mock-reasoning:low@roomy",
+      "provider": "mock", "model": "mock-reasoning", "effort": "low", "template": "roomy", "key": null,
+      "request_params": {"max_output_tokens": 25000, "reasoning": {"effort": "low"}},
+      "status": "completed",
+      "calls": 15,
+      "summary": {
+        "done": 15, "success": 13, "success_rate": 0.87,
+        "acceptance_rate": 1.0, "conformance_rate": 0.93, "mean_score": 0.9,
+        "outcomes": {"pass": 12, "wrong_answer": 2, "truncated": 1},
+        "latency_warm_p50": 586, "latency_warm_p95": 811, "latency_cold_p50": 1694,
+        "input_tokens": 3100, "output_tokens": 1026,
+        "dropped_params": ["temperature"]
+      }
+    }
+  ],
+  "tests": [
+    {
+      "test_id": "strout-example/order-extract/no-bounds", "dataset": "strout-example",
+      "kind": "task", "family": "order-extract", "variant": "no-bounds",
+      "expected_outcome": "pass",
+      "results": {"run_7f5f056d00": {"success": 1, "trials": 2, "outcomes": {"pass": 1, "wrong_answer": 1}}}
+    }
+  ],
+  "failures": [
+    {"result_id": 23, "test_id": "strout-example/order-extract/no-bounds", "run_id": "run_7f5f056d00",
+     "run": "mock/mock-reasoning:low@roomy", "trial": 1, "outcome": "wrong_answer", "expected_outcome": "pass"}
+  ]
+}
+```
+
+- `success` counts trials whose outcome equals the test's `expected_outcome`. A test that expects `truncated`
+  succeeds when the provider reports truncation.
+- Outcomes, in pipeline order: `schema_rejected`, `api_error`, `refusal`, `truncated`, `invalid_json`,
+  `schema_violation`, `constraint_violation`, `wrong_answer`, `pass`. See `docs/dataset-spec.md` section 7.1.
+- `acceptance_rate`: share of calls the provider did not reject. `conformance_rate`: of those, share whose output
+  matched the schema that was sent.
+- `test_id` is `<dataset name>/<test id>`; `dataset` gives the first part on its own. The top-level `dataset` lists
+  every dataset in the evaluation, comma-separated.
+- `trial` is zero-based in JSON and one-based in tables.
+- `show ID --full` adds `each` under every result: the individual trials with their result ids, outcomes and latency.
+
+## Looking at one trial
+
+```sh
+strout-eval result 23 --part verdict     # outcome, stage-by-stage grading, failed checks
+strout-eval result 23 --part output      # parsed output, tool calls, raw text
+strout-eval result 23 --part test        # the test as it was sent: input, schema, tools, grading
+strout-eval result 23 --part request     # request body (the API key is never stored)
+strout-eval result 23 --part response    # raw provider response
+```
+
+`--part` always prints JSON. Without it, `--json` prints everything at once.

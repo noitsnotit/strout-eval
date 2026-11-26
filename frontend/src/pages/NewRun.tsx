@@ -1,0 +1,389 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, PROVIDER_NAME } from "../api";
+import { navigate, Notice, Segmented, Toggle } from "../ui";
+
+/** What is chosen for one model: every effort x template pair becomes its own run. "" means default / none. */
+type Pick = { efforts: string[]; templates: string[] };
+
+const DEFAULTS = { trials: 3, concurrency: 4, rps: 2, max_retries: 3, timeout_s: 120, max_output_tokens: 4096 };
+const ORDER = ["openai", "anthropic", "mock"];
+const id = (provider: string, model: string) => `${provider}|${model}`;
+
+export function NewRun() {
+  const [datasets, setDatasets] = useState<any[]>([]);
+  /** Tests of each dataset that has been ticked at least once, by dataset id. */
+  const [testsOf, setTestsOf] = useState<Record<string, any[]>>({});
+  const [providers, setProviders] = useState<any[]>([]);
+  const [catalog, setCatalog] = useState<any>(null);
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [datasetIds, setDatasetIds] = useState<string[]>([]);
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
+  const [keyOf, setKeyOf] = useState<Record<string, string>>({});
+  const [judge, setJudge] = useState("");
+  const [s, setS] = useState<Record<string, number>>(DEFAULTS);
+  const [strict, setStrict] = useState("as-written");
+  const [onUnsupported, setOnUnsupported] = useState("drop");
+  const [temperature, setTemperature] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const fail = (e: any) => setError(e.message);
+    api.get("/datasets").then((d) => {
+      setDatasets(d);
+      if (d[0]) setDatasetIds([d[0].id]);
+    }).catch(fail);
+    api.get("/providers").then(setProviders).catch(fail);
+    api.get("/catalog").then(setCatalog).catch(fail);
+    api.get("/templates").then(setTemplates).catch(fail);
+  }, []);
+
+  useEffect(() => {
+    for (const did of datasetIds) {
+      if (testsOf[did]) continue;
+      api.get(`/datasets/${did}`).then((d) => setTestsOf((t) => ({ ...t, [did]: d.tests }))).catch((e) => setError(e.message));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasetIds]);
+
+  const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const chosen = datasets.filter((d) => datasetIds.includes(d.id));
+  const tests = chosen.flatMap((d) => testsOf[d.id] ?? []);
+  // Kinds and tags across every chosen dataset, so one filter narrows all of them.
+  const kindCounts: Record<string, number> = {};
+  for (const d of chosen) for (const [k, n] of Object.entries(d.kinds as Record<string, number>)) kindCounts[k] = (kindCounts[k] ?? 0) + n;
+  const allTags = [...new Set(chosen.flatMap((d) => d.tags as string[]))].sort();
+  const sameName = chosen.find((d) => chosen.some((o) => o.id !== d.id && o.name === d.name))?.name;
+  const provider = (pid: string) => providers.find((p) => p.id === pid);
+  const usable = (pid: string) => pid === "mock" || !!provider(pid)?.has_key;
+  const keyFor = (pid: string) => keyOf[pid] ?? provider(pid)?.keys?.[0]?.id ?? null;
+  const enabledModels = (pid: string): any[] => (catalog?.providers?.[pid]?.models ?? []).filter((m: any) => m.enabled);
+  const templatesFor = (pid: string, model: string) => templates.filter((t) => t.provider === pid && (t.models.length === 0 || t.models.includes(model)));
+
+  const toggleModel = (k: string) =>
+    setPicks((p) => {
+      const next = { ...p };
+      if (next[k]) delete next[k];
+      else next[k] = { efforts: [""], templates: [""] };
+      return next;
+    });
+  /** Toggle one effort or template for a model. A model always keeps at least one of each. */
+  const toggleOption = (k: string, field: keyof Pick, v: string) =>
+    setPicks((p) => {
+      const list = flip(p[k][field], v);
+      return { ...p, [k]: { ...p[k], [field]: list.length ? list : [""] } };
+    });
+
+  // One run per chosen model x effort x template, in catalog order.
+  const runs = useMemo(() => {
+    const out: any[] = [];
+    for (const pid of ORDER) {
+      for (const m of enabledModels(pid)) {
+        const pick = picks[id(pid, m.id)];
+        if (!pick || !usable(pid)) continue;
+        for (const effort of m.efforts.length ? pick.efforts : [""]) {
+          for (const tpl of pick.templates) {
+            if (tpl && !templatesFor(pid, m.id).some((t) => t.id === tpl)) continue;
+            out.push({ provider: pid, model: m.id, key: keyFor(pid), effort: effort || null, template: tpl || null });
+          }
+        }
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picks, catalog, providers, templates, keyOf]);
+
+  const plan = useMemo(() => {
+    const picked = tests
+      .filter((t) => kinds.length === 0 || kinds.includes(t.kind))
+      .filter((t) => tags.length === 0 || (t.tags ?? []).some((x: string) => tags.includes(x)));
+    const cap = Math.max(1, s.trials || 1);
+    return {
+      tests: picked.length,
+      calls: picked.reduce((a, t) => a + Math.min(t.trials ?? cap, cap), 0),
+      judged: picked.filter((t) => (t.grading?.checks ?? []).some((c: any) => c.type === "judge")).length,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [testsOf, datasetIds, datasets, kinds, tags, s.trials]);
+  const totalTests = chosen.reduce((a, d) => a + d.n_tests, 0);
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const [jp, jm] = judge.split("|");
+      const r = await api.post("/runs", {
+        dataset_ids: datasetIds,
+        targets: runs,
+        filter: { kinds, tags },
+        judge: judge ? { provider: jp, model: jm, key: keyFor(jp) } : null,
+        settings: {
+          ...s,
+          strict: strict === "non-strict" ? false : null,
+          temperature: temperature.trim() === "" ? null : Number(temperature),
+          on_unsupported: onUnsupported,
+        },
+      });
+      navigate(`/eval/${r.group_id}`);
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+
+  const num = (key: string, label: string, hint: string, step = 1, min = 0) => (
+    <label className="field">
+      <span>{label}</span>
+      <input className="input" type="number" min={min} step={step} value={s[key]} onChange={(e) => setS({ ...s, [key]: Number(e.target.value) })} />
+      <small>{hint}</small>
+    </label>
+  );
+
+  const tplName = (tid: string) => templates.find((t) => t.id === tid)?.name ?? tid;
+
+  return (
+    <div className="page roomy">
+      <a className="crumb" href="#/runs">Evaluations</a>
+      <div className="head">
+        <h1>New evaluation</h1>
+      </div>
+
+      <div className="compose">
+        <div className="form">
+          <section className="row">
+            <div className="row-label">
+              <h2>Datasets</h2>
+              <p>What to test and how each test is graded. Tick several to run them together; results stay grouped by dataset.</p>
+            </div>
+            <div className="row-body">
+              {datasets.length === 0 ? (
+                <p className="dim">No datasets yet. <a href="#/datasets">Upload one</a>.</p>
+              ) : (
+                <div className="options">
+                  {datasets.map((d) => (
+                    <label key={d.id} className={`option${datasetIds.includes(d.id) ? " on" : ""}`}>
+                      <input type="checkbox" checked={datasetIds.includes(d.id)} onChange={() => setDatasetIds(flip(datasetIds, d.id))} />
+                      <b>{d.name}</b>
+                      <small>{d.n_tests} tests{d.version ? `, v${d.version}` : ""}</small>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {sameName && <Notice kind="warn">Two versions of {sameName} are ticked. Run them as separate evaluations and compare those.</Notice>}
+              {chosen.length > 0 && (
+                <div className="narrow">
+                  <div className="narrow-row">
+                    <span>Kinds</span>
+                    {Object.entries(kindCounts).map(([k, n]) => (
+                      <Toggle key={k} on={kinds.includes(k)} onClick={() => setKinds(flip(kinds, k))}>
+                        {k} <b>{n}</b>
+                      </Toggle>
+                    ))}
+                  </div>
+                  {allTags.length > 0 && (
+                    <div className="narrow-row">
+                      <span>Tags</span>
+                      {allTags.map((t: string) => (
+                        <Toggle key={t} on={tags.includes(t)} onClick={() => setTags(flip(tags, t))}>
+                          {t}
+                        </Toggle>
+                      ))}
+                    </div>
+                  )}
+                  <small className="dim">{kinds.length + tags.length === 0 ? "Nothing selected runs every test." : "Only tests matching a selected kind and tag run."}</small>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="row">
+            <div className="row-label">
+              <h2>Models</h2>
+              <p>
+                Tick the models to run. Each reasoning effort and template you select for a model becomes its own run, so one model can be compared against
+                itself. <a href="#/providers">Choose which models appear here</a>.
+              </p>
+            </div>
+            <div className="row-body">
+              {ORDER.map((pid) => {
+                const models = enabledModels(pid);
+                const keys: any[] = provider(pid)?.keys ?? [];
+                return (
+                  <div className="prov" key={pid}>
+                    <div className="prov-head">
+                      <b>{PROVIDER_NAME[pid]}</b>
+                      {!usable(pid) && (
+                        <span className="dim">
+                          No API key. <a href="#/providers">Add one</a> to use these models.
+                        </span>
+                      )}
+                      {keys.length > 1 && (
+                        <label className="prov-key">
+                          <span className="dim">Key</span>
+                          <select className="input" value={keyFor(pid) ?? ""} onChange={(e) => setKeyOf({ ...keyOf, [pid]: e.target.value })}>
+                            {keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                    {models.length === 0 && <p className="dim prov-empty">No models switched on. Turn some on under Providers.</p>}
+                    {models.map((m) => {
+                      const k = id(pid, m.id);
+                      const pick = picks[k];
+                      const tpls = templatesFor(pid, m.id);
+                      return (
+                        <div className={`pick${pick ? " on" : ""}`} key={m.id}>
+                          <label className="pick-main">
+                            <input type="checkbox" disabled={!usable(pid)} checked={!!pick} onChange={() => toggleModel(k)} />
+                            <span className="mono">{m.id}</span>
+                            <span className="dim">{m.blurb}</span>
+                          </label>
+                          {pick && (m.efforts.length > 0 || tpls.length > 0) && (
+                            <div className="pick-opts">
+                              {m.efforts.length > 0 && (
+                                <div className="narrow-row" role="group" aria-label={`Reasoning effort for ${m.id}`}>
+                                  <span>Effort</span>
+                                  <Toggle on={pick.efforts.includes("")} onClick={() => toggleOption(k, "efforts", "")}>
+                                    default{m.default_effort ? ` (${m.default_effort})` : ""}
+                                  </Toggle>
+                                  {m.efforts.map((e: string) => (
+                                    <Toggle key={e} on={pick.efforts.includes(e)} onClick={() => toggleOption(k, "efforts", e)}>
+                                      {e}
+                                    </Toggle>
+                                  ))}
+                                </div>
+                              )}
+                              {tpls.length > 0 && (
+                                <div className="narrow-row" role="group" aria-label={`Request template for ${m.id}`}>
+                                  <span>Template</span>
+                                  <Toggle on={pick.templates.includes("")} onClick={() => toggleOption(k, "templates", "")}>
+                                    none
+                                  </Toggle>
+                                  {tpls.map((t) => (
+                                    <Toggle key={t.id} on={pick.templates.includes(t.id)} onClick={() => toggleOption(k, "templates", t.id)}>
+                                      <span title={JSON.stringify(t.params)}>{t.name}</span>
+                                    </Toggle>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="row">
+            <div className="row-label">
+              <h2>Judge</h2>
+              <p>The model that scores judge checks. Without one, those checks are skipped, not failed.</p>
+            </div>
+            <div className="row-body">
+              <select className="input judge-select" aria-label="Judge model" value={judge} onChange={(e) => setJudge(e.target.value)}>
+                <option value="">No judge</option>
+                {ORDER.filter(usable).map((pid) => (
+                  <optgroup key={pid} label={PROVIDER_NAME[pid]}>
+                    {enabledModels(pid).map((m) => (
+                      <option key={m.id} value={id(pid, m.id)}>
+                        {m.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          <section className="row">
+            <div className="row-label">
+              <h2>Limits</h2>
+              <p>Rate, retries and defaults. These apply to each run separately.</p>
+            </div>
+            <div className="row-body">
+              <div className="fields">
+                {num("trials", "Trials per test", "Upper bound. Probes that ask for one still run once.", 1, 1)}
+                {num("concurrency", "Parallel requests", "In flight at once.", 1, 1)}
+                {num("rps", "Requests per second", "0 removes the limit.", 0.5)}
+              </div>
+              <button className="btn quiet disclosure" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+                {advanced ? "Hide" : "Show"} retries, timeout, token and strictness settings
+              </button>
+              {advanced && (
+                <div className="fields">
+                  {num("max_retries", "Retries", "On 429, 5xx and network errors, with backoff.")}
+                  {num("timeout_s", "Timeout, seconds", "Leave room for first-time schema compilation.", 10, 1)}
+                  {num("max_output_tokens", "Max output tokens", "When a test does not set its own. Includes reasoning tokens.", 64, 1)}
+                  <label className="field">
+                    <span>Temperature</span>
+                    <input className="input" type="number" min={0} max={2} step={0.1} placeholder="Not sent" value={temperature} onChange={(e) => setTemperature(e.target.value)} />
+                    <small>When a test does not set its own. Left out for models the catalog says refuse it.</small>
+                  </label>
+                  <div className="field span2">
+                    <span>If a model rejects temperature</span>
+                    <Segmented
+                      label="If a model rejects temperature"
+                      value={onUnsupported}
+                      onChange={setOnUnsupported}
+                      options={[{ value: "drop", label: "Drop it and report" }, { value: "fail", label: "Fail the call" }]}
+                    />
+                    <small>Applies to models the catalog does not cover. Dropping retries without it and marks the run.</small>
+                  </div>
+                  <div className="field span2">
+                    <span>Schema enforcement</span>
+                    <Segmented
+                      label="Schema enforcement"
+                      value={strict}
+                      onChange={setStrict}
+                      options={[{ value: "as-written", label: "As each test asks" }, { value: "non-strict", label: "Non-strict baseline" }]}
+                    />
+                    <small>The baseline shows what constrained decoding buys you. Tests are strict unless they say otherwise.</small>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <aside className="plan">
+          <h2>What will run</h2>
+          <dl>
+            <div><dt>{chosen.length === 1 ? "Dataset" : "Datasets"}</dt><dd>{chosen.length === 0 ? "–" : chosen.length === 1 ? chosen[0].name : chosen.length}</dd></div>
+            <div><dt>Tests</dt><dd>{plan.tests}{plan.tests !== totalTests ? ` of ${totalTests}` : ""}</dd></div>
+            <div><dt>Calls per run</dt><dd>{plan.calls}</dd></div>
+            <div><dt>Runs</dt><dd>{runs.length}</dd></div>
+            <div className="total"><dt>Total calls</dt><dd>{plan.calls * runs.length}</dd></div>
+          </dl>
+          {runs.length > 0 && (
+            <ul className="plan-models">
+              {runs.map((r, i) => (
+                <li key={i}>
+                  <span className="model">
+                    <b>{r.model}</b>
+                    {r.effort && <em>{r.effort}</em>}
+                    {r.template && <em>{tplName(r.template)}</em>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {plan.judged > 0 && !judge && (
+            <p className="plan-note">{plan.judged} {plan.judged === 1 ? "test has" : "tests have"} a judge check that will be skipped.</p>
+          )}
+          {error && <Notice>{error}</Notice>}
+          <button className="btn primary big" disabled={busy || datasetIds.length === 0 || !!sameName || runs.length === 0 || plan.tests === 0} onClick={start}>
+            {runs.length > 1 ? `Start ${runs.length} runs` : "Start run"}
+          </button>
+          {runs.length === 0 && <p className="plan-note">Tick at least one model to continue.</p>}
+          {datasetIds.length === 0 && <p className="plan-note">Tick at least one dataset to continue.</p>}
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,548 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:strout-eval:dataset:1.0",
+  "title": "strout-eval dataset file (spec 1.0)",
+  "description": "Shape of a dataset file as authored, before defaults are merged and references are resolved. Rules that need the whole dataset (unique ids, resolvable references, expected-vs-schema consistency) are enforced by the linter; see docs/dataset-spec.md section 11. Each line of a tests/*.jsonl file validates against #/$defs/test.",
+  "type": "object",
+  "required": ["spec_version", "name"],
+  "additionalProperties": false,
+  "properties": {
+    "spec_version": {
+      "const": "1.0",
+      "description": "Version of this format, not of the dataset."
+    },
+    "name": { "$ref": "#/$defs/slug" },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Author-assigned dataset version. Informational; comparability is decided by hashes."
+    },
+    "description": { "type": "string" },
+    "metadata": { "type": "object" },
+    "defaults": { "$ref": "#/$defs/defaults" },
+    "schemas": {
+      "type": "object",
+      "description": "Named JSON Schemas, referenced by output_schema_ref and validate_against.schema_ref.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/jsonSchemaObject" }
+    },
+    "tools": {
+      "type": "object",
+      "description": "Named tool definitions, referenced by name from a test's tools list.",
+      "propertyNames": { "$ref": "#/$defs/toolName" },
+      "additionalProperties": { "$ref": "#/$defs/toolBody" }
+    },
+    "judges": {
+      "type": "object",
+      "description": "Named judge rubrics, referenced by a judge check's rubric field.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/rubric" }
+    },
+    "tests": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/test" }
+    }
+  },
+
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "maxLength": 100
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+      "maxLength": 100
+    },
+    "testId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$",
+      "maxLength": 200
+    },
+    "toolName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "jsonSchemaObject": {
+      "type": "object",
+      "description": "A JSON Schema, sent to the provider exactly as written, key order included. Deliberately not checked against the JSON Schema metaschema here: probes may carry unsupported or invalid schemas on purpose."
+    },
+    "nodePath": {
+      "type": "string",
+      "description": "JSONPath (RFC 9535) limited to name and index selectors. Selects exactly one node.",
+      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\['[^']+'\\]|\\[(0|[1-9][0-9]*)\\])*$"
+    },
+    "rulePath": {
+      "type": "string",
+      "description": "JSONPath (RFC 9535) limited to name, index and wildcard selectors. May select many nodes.",
+      "pattern": "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\.\\*|\\['[^']+'\\]|\\[(0|[1-9][0-9]*|\\*)\\])*$"
+    },
+    "outcome": {
+      "enum": [
+        "pass",
+        "wrong_answer",
+        "constraint_violation",
+        "schema_violation",
+        "invalid_json",
+        "truncated",
+        "refusal",
+        "schema_rejected"
+      ]
+    },
+
+    "test": {
+      "$ref": "#/$defs/testBody",
+      "required": ["id"]
+    },
+    "defaults": {
+      "description": "Values merged into every test. Identity and provenance fields are not allowed here.",
+      "$ref": "#/$defs/testBody",
+      "properties": {
+        "id": false,
+        "family": false,
+        "variant": false,
+        "derived_from": false,
+        "probe": false
+      }
+    },
+    "testBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/testId" },
+        "family": {
+          "$ref": "#/$defs/testId",
+          "description": "Groups variants of one task. Defaults to id."
+        },
+        "variant": {
+          "$ref": "#/$defs/slug",
+          "description": "Name of this schema spelling within the family. Defaults to 'canonical'."
+        },
+        "derived_from": {
+          "type": "object",
+          "description": "Provenance for generated variants.",
+          "required": ["test"],
+          "additionalProperties": false,
+          "properties": {
+            "test": { "$ref": "#/$defs/testId" },
+            "rules": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Ids of the rewrite rules the generator applied."
+            }
+          }
+        },
+        "kind": {
+          "enum": ["limit", "feature", "task"],
+          "description": "Which report the test feeds. Defaults to 'task'."
+        },
+        "probe": {
+          "type": "object",
+          "description": "Required when kind is 'limit'. One rung of a ladder.",
+          "required": ["dimension", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "dimension": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "value": { "type": "number" }
+          }
+        },
+        "description": { "type": "string" },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^\\s,]+$", "maxLength": 64 }
+        },
+        "trials": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Suggested repetitions. The run config may cap it."
+        },
+        "input": { "$ref": "#/$defs/input" },
+        "output_schema": { "$ref": "#/$defs/jsonSchemaObject" },
+        "output_schema_ref": { "$ref": "#/$defs/name" },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              { "$ref": "#/$defs/toolName" },
+              { "$ref": "#/$defs/inlineTool" }
+            ]
+          }
+        },
+        "tool_choice": {
+          "anyOf": [
+            { "enum": ["auto", "required", "none"] },
+            {
+              "type": "object",
+              "required": ["name"],
+              "additionalProperties": false,
+              "properties": { "name": { "$ref": "#/$defs/toolName" } }
+            }
+          ]
+        },
+        "parallel_tool_calls": { "type": "boolean" },
+        "request": { "$ref": "#/$defs/request" },
+        "grading": { "$ref": "#/$defs/grading" },
+        "metadata": { "type": "object" }
+      },
+      "not": { "required": ["output_schema", "output_schema_ref"] }
+    },
+
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "system": { "type": "string" },
+        "prompt": {
+          "type": "string",
+          "description": "Shorthand for a single user message."
+        },
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/message" }
+        }
+      },
+      "not": { "required": ["prompt", "messages"] }
+    },
+    "message": {
+      "type": "object",
+      "required": ["role"],
+      "properties": { "role": { "enum": ["user", "assistant", "tool"] } },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "user" } }, "required": ["role"] },
+          "then": { "$ref": "#/$defs/userMessage" }
+        },
+        {
+          "if": { "properties": { "role": { "const": "assistant" } }, "required": ["role"] },
+          "then": { "$ref": "#/$defs/assistantMessage" }
+        },
+        {
+          "if": { "properties": { "role": { "const": "tool" } }, "required": ["role"] },
+          "then": { "$ref": "#/$defs/toolMessage" }
+        }
+      ]
+    },
+    "userMessage": {
+      "type": "object",
+      "required": ["role", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "user" },
+        "content": { "type": "string" }
+      }
+    },
+    "assistantMessage": {
+      "type": "object",
+      "required": ["role"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "assistant" },
+        "content": { "type": "string" },
+        "tool_calls": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "arguments"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "$ref": "#/$defs/toolName" },
+              "arguments": { "type": "object" }
+            }
+          }
+        }
+      },
+      "anyOf": [{ "required": ["content"] }, { "required": ["tool_calls"] }]
+    },
+    "toolMessage": {
+      "type": "object",
+      "required": ["role", "tool_call_id", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "const": "tool" },
+        "tool_call_id": { "type": "string", "minLength": 1 },
+        "content": { "type": "string" }
+      }
+    },
+
+    "toolBody": {
+      "type": "object",
+      "required": ["parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "parameters": { "$ref": "#/$defs/jsonSchemaObject" },
+        "strict": {
+          "type": "boolean",
+          "description": "Overrides request.strict for this tool."
+        }
+      }
+    },
+    "inlineTool": {
+      "type": "object",
+      "required": ["name", "parameters"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/toolName" },
+        "description": { "type": "string" },
+        "parameters": { "$ref": "#/$defs/jsonSchemaObject" },
+        "strict": { "type": "boolean" }
+      }
+    },
+
+    "request": {
+      "type": "object",
+      "description": "Provider-neutral generation parameters. A parameter that is absent is not sent.",
+      "additionalProperties": false,
+      "properties": {
+        "max_output_tokens": { "type": "integer", "minimum": 1 },
+        "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+        "strict": {
+          "type": "boolean",
+          "description": "Ask the provider to enforce the schema. Defaults to true."
+        }
+      }
+    },
+
+    "grading": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_outcome": {
+          "$ref": "#/$defs/outcome",
+          "description": "The outcome that counts as success for this test. Defaults to 'pass'."
+        },
+        "validate_against": { "$ref": "#/$defs/validateAgainst" },
+        "checks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/check" }
+        }
+      }
+    },
+    "validateAgainst": {
+      "type": "object",
+      "description": "A second schema the output is validated against, after the sent schema. Exactly one key.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "test": {
+          "$ref": "#/$defs/testId",
+          "description": "Use that test's output_schema, and its tools' parameters matched by tool name."
+        },
+        "schema_ref": { "$ref": "#/$defs/name" },
+        "schema": { "$ref": "#/$defs/jsonSchemaObject" }
+      }
+    },
+
+    "check": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["exact", "fields", "tool_calls", "judge"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "exact" } }, "required": ["type"] },
+          "then": { "$ref": "#/$defs/exactCheck" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "fields" } }, "required": ["type"] },
+          "then": { "$ref": "#/$defs/fieldsCheck" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "tool_calls" } }, "required": ["type"] },
+          "then": { "$ref": "#/$defs/toolCallsCheck" }
+        },
+        {
+          "if": { "properties": { "type": { "const": "judge" } }, "required": ["type"] },
+          "then": { "$ref": "#/$defs/judgeCheck" }
+        }
+      ]
+    },
+    "exactCheck": {
+      "type": "object",
+      "required": ["type", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "exact" },
+        "id": { "$ref": "#/$defs/name" },
+        "weight": { "type": "number", "exclusiveMinimum": 0 },
+        "path": { "$ref": "#/$defs/nodePath" },
+        "expected": {}
+      }
+    },
+    "fieldsCheck": {
+      "type": "object",
+      "required": ["type", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "fields" },
+        "id": { "$ref": "#/$defs/name" },
+        "weight": { "type": "number", "exclusiveMinimum": 0 },
+        "path": { "$ref": "#/$defs/nodePath" },
+        "expected": {},
+        "default_match": { "$ref": "#/$defs/defaultMatch" },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "extra_keys": { "enum": ["forbid", "allow"] },
+        "null_equals_absent": { "type": "boolean" },
+        "pass_threshold": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "toolCallsCheck": {
+      "type": "object",
+      "required": ["type", "expected"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "tool_calls" },
+        "id": { "$ref": "#/$defs/name" },
+        "weight": { "type": "number", "exclusiveMinimum": 0 },
+        "expected": {
+          "type": "array",
+          "description": "Expected calls. An empty list asserts that no tool is called.",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "$ref": "#/$defs/toolName" },
+              "arguments": {
+                "type": "object",
+                "description": "Omit to assert only the tool name."
+              },
+              "default_match": { "$ref": "#/$defs/defaultMatch" },
+              "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+              "extra_keys": { "enum": ["forbid", "allow"] },
+              "null_equals_absent": { "type": "boolean" }
+            }
+          }
+        },
+        "order": { "enum": ["any", "strict"] },
+        "allow_extra": { "type": "boolean" }
+      }
+    },
+    "judgeCheck": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "judge" },
+        "id": { "$ref": "#/$defs/name" },
+        "weight": { "type": "number", "exclusiveMinimum": 0 },
+        "path": { "$ref": "#/$defs/nodePath" },
+        "rubric": {
+          "$ref": "#/$defs/name",
+          "description": "Name of a rubric under the dataset's judges. Inline fields below override it."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Test-specific reference answer or notes for the judge."
+        },
+        "criteria": { "type": "string", "minLength": 1 },
+        "scale": { "$ref": "#/$defs/scale" },
+        "pass_threshold": { "type": "number" },
+        "include": { "$ref": "#/$defs/judgeInclude" },
+        "prompt_template": { "type": "string", "minLength": 1 }
+      },
+      "anyOf": [{ "required": ["rubric"] }, { "required": ["criteria"] }]
+    },
+
+    "matchKind": {
+      "enum": [
+        "exact",
+        "ignore_case",
+        "normalized",
+        "number",
+        "regex",
+        "one_of",
+        "unordered",
+        "exists",
+        "ignore"
+      ]
+    },
+    "matchRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/rulePath" },
+        "match": { "$ref": "#/$defs/matchKind" },
+        "abs_tol": { "type": "number", "minimum": 0 },
+        "rel_tol": { "type": "number", "minimum": 0 },
+        "pattern": { "type": "string" },
+        "values": { "type": "array", "minItems": 1 },
+        "key": { "type": "string", "minLength": 1 },
+        "normalize": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["nfkc", "trim", "collapse_ws", "casefold"] }
+        }
+      }
+    },
+    "rule": {
+      "$ref": "#/$defs/matchRule",
+      "required": ["path", "match"]
+    },
+    "defaultMatch": {
+      "$ref": "#/$defs/matchRule",
+      "required": ["match"],
+      "properties": { "path": false }
+    },
+
+    "scale": {
+      "anyOf": [
+        { "const": "binary" },
+        {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": { "type": "integer" },
+            "max": { "type": "integer" }
+          }
+        }
+      ]
+    },
+    "judgeInclude": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["input", "reference", "schema", "tool_calls"] }
+    },
+    "rubric": {
+      "type": "object",
+      "required": ["criteria"],
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "criteria": { "type": "string", "minLength": 1 },
+        "scale": { "$ref": "#/$defs/scale" },
+        "pass_threshold": { "type": "number" },
+        "include": { "$ref": "#/$defs/judgeInclude" },
+        "prompt_template": { "type": "string", "minLength": 1 },
+        "calibration": {
+          "type": "array",
+          "description": "Held-out examples with known verdicts, used to measure the judge, never shown to it.",
+          "items": {
+            "type": "object",
+            "required": ["output"],
+            "additionalProperties": false,
+            "properties": {
+              "output": {},
+              "input": { "type": "string" },
+              "reference": { "type": "string" },
+              "verdict": { "enum": ["pass", "fail"] },
+              "score": { "type": "number" },
+              "note": { "type": "string" }
+            },
+            "oneOf": [{ "required": ["verdict"] }, { "required": ["score"] }]
+          }
+        }
+      }
+    }
+  }
+}

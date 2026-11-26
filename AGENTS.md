@@ -7,6 +7,7 @@ Use the CLI. It shares its database with the web UI, so what you run is visible 
 ```sh
 strout-eval models --json                       # models, the efforts each accepts, whether it takes temperature
 strout-eval datasets --json                     # datasets; `datasets show NAME` lists tests
+strout-eval datasets check FILE --json          # lint a dataset file and grade its own example answers, offline
 strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5 --json
 strout-eval show grp_XXXX --json                # runs, per-test results, failures (with result ids)
 strout-eval result 23 --part verdict            # why one trial got its outcome

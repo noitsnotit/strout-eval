@@ -151,7 +151,7 @@ grading:
 
 - 第 6 步失败是 provider 的问题（语法约束有漏洞）。第 7 步失败说明模型没有遵守被降级成文字的约束。
 - tool 模式下，每个 tool call 的参数按同名 tool 的 `parameters` 校验；调用了未定义的 tool 记为 `schema_violation`。该调没调、不该调却调了，由 `tool_calls` check 判定。
-- 校验器使用 JSON Schema 2020-12，开启 `format` 断言。
+- 校验器使用 JSON Schema 2020-12，开启 `format` 断言。`multipleOf` 按十进制计算，`19.99` 满足 `multipleOf: 0.01`。
 - **测试是否成功 = `outcome == expected_outcome`。** 这让负面测试成为可能，例如把 `max_output_tokens` 设得很小并期望 `truncated`：provider 如果返回残缺 JSON 却不标记截断，outcome 会是 `invalid_json`，测试失败。
 - 确定性 check（`exact`、`fields`、`tool_calls`）只要 JSON 能解析就执行，结果用于诊断。`judge` check 只在前面全部通过时执行，以控制成本。
 - 分数：各 check 的分数（0–1）按 `weight` 加权平均，未执行的 check 记 0。
@@ -172,7 +172,7 @@ grading:
 
 所有 check 都支持 `id`（显示名）和 `weight`（默认 1）。`exact`、`fields`、`judge` 支持 `path`，把 check 限定在输出的一个子节点上。
 
-**`exact`** — 规范化后的相等：对象的 key 顺序无关，数组顺序有关，数值按数值比较（`1` 等于 `1.0`）。
+**`exact`** — 规范化后的相等：对象的 key 顺序无关，数组顺序有关，数值按数值比较（`1` 等于 `1.0`）。整数按 64 位精确比较，所以 2^53 以上的整数不会因为浮点而相等。
 
 ```yaml
 - { type: exact, path: "$.category", expected: billing }
@@ -205,6 +205,8 @@ grading:
 | `ignore` | – | 不参与比较和计分 |
 
 - 路径是 JSONPath（RFC 9535）的子集：`$.name`、`$['带-符号的名字']`、`[0]`、`[*]`。
+- `expected` 是 `null` 时，`normalized`、`number`、`ignore_case` 只接受 `null`。
+- `regex` 使用 Rust `regex` 语法（没有 lookaround 和反向引用），必须匹配整个值。
 - 规则选择：匹配某个叶子的规则里最具体的生效，并列时取靠后的。作用在容器节点上的 `ignore` / `exists` 覆盖整个子树。
 - 计分单位是 `expected` 的每个未被忽略的叶子，加上 `extra_keys: forbid` 时实际输出里多出来的叶子。分数 = 匹配数 / 总数。
 
@@ -260,10 +262,10 @@ judges:
 | `prompt_template` | 完全自定义的 judge prompt（见下） |
 | `calibration` | 已知判决的样例，**不给 judge 看**，用来度量 judge 本身 |
 
-**判决格式由框架固定**，judge 自己也用结构化输出调用，先写理由再给结论：
+**判决格式由框架固定**，judge 自己也用结构化输出调用，先写简短理由再给结论。理由字段叫 `explanation` 而不是 `reasoning`：Anthropic 的文档说明，名为 `reasoning` / `thinking` / `trace` 的输出字段可能触发拒答。
 
-- `binary`：`{"reasoning": string, "verdict": "pass" | "fail"}`
-- 数值量表：`{"reasoning": string, "score": integer}`，通过与否由框架按 `pass_threshold` 计算，分数归一化为 `(score − min) / (max − min)`
+- `binary`：`{"explanation": string, "verdict": "pass" | "fail"}`
+- 数值量表：`{"explanation": string, "score": integer}`，通过与否由框架按 `pass_threshold` 计算，分数归一化为 `(score − min) / (max − min)`
 
 **默认模板**把 `criteria` 和 `include` 指定的上下文分别包在带标签的块里，并声明块内内容是数据而不是指令（被评的输出可能包含注入文本）。
 
@@ -317,6 +319,17 @@ judges:
 | W04 | `fields` 的 `expected`，或 `tool_calls` 的期望参数，不符合对应的 schema |
 | W05 | `feature` 测试没有 `feature:` 或 `stress:` tag |
 | W06 | judge rubric 没有 `calibration` 样例 |
+
+### 11.1 离线自检
+
+`strout-eval datasets check FILE` 在不调用任何模型的情况下，用真实的评分流水线把每个测试**自己的标准答案**评一遍。答案来自：
+
+- `metadata.example`：`{output: <JSON>}`、`{tool_calls: [{name, arguments}]}`，或 `{text: "<原始回复>"}`；
+- 没有 `metadata.example` 时，从 checks 推出：不带 `path` 的 `exact` / `fields` 的 `expected`，以及每个调用都写了 `arguments` 的 `tool_calls`。
+
+标准答案评出来的 outcome 不等于 `expected_outcome` 的测试是坏测试，命令会列出它和第一个原因，并以状态 1 退出。期望 `schema_rejected`、`refusal`、`truncated` 的测试由 provider 决定，不参与。`--answers FILE` 改为评一份外部答案：`{"<test id>": {"output": …}}`。
+
+`metadata` 不参与哈希，所以增删 `metadata.example` 不影响结果的可比性。
 
 ## 12. v1 不包含
 

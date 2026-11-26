@@ -117,6 +117,17 @@ pub enum DatasetsCmd {
     Show { dataset: String },
     /// Validate a YAML or JSON dataset file and save it.
     Add { file: String },
+    /// Validate a dataset file without saving it, and grade answers offline. No model is called.
+    ///
+    /// By default every test is graded against its own known-good answer: `metadata.example`
+    /// ({output | text | tool_calls}) when the test has one, otherwise the expected value of its
+    /// checks. A test whose own answer does not produce its expected outcome is a broken test.
+    Check {
+        file: String,
+        /// Grade these recorded answers instead: a JSON object {test id: {output | text | tool_calls | class}}.
+        #[arg(long, value_name = "FILE")]
+        answers: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -462,6 +473,132 @@ async fn run_eval(state: &AppState, a: RunArgs, json_out: bool) -> Result<i32, S
 }
 
 /// Runs one command. Returns the process exit status.
+/// The answer a test vouches for: `metadata.example`, else what its own checks expect.
+fn example_of(test: &Value) -> Option<Value> {
+    if let Some(e) = test.pointer("/metadata/example") {
+        return Some(e.clone());
+    }
+    let checks = test.pointer("/grading/checks").and_then(Value::as_array)?;
+    let mut ans = serde_json::Map::new();
+    if let Some(c) = checks.iter().find(|c| (c["type"] == "exact" || c["type"] == "fields") && c.get("path").is_none()) {
+        ans.insert("output".into(), c["expected"].clone());
+    }
+    if let Some(c) = checks.iter().find(|c| c["type"] == "tool_calls") {
+        let expected = c["expected"].as_array().cloned().unwrap_or_default();
+        if expected.iter().any(|e| e.get("arguments").is_none()) {
+            return None;
+        }
+        ans.insert("tool_calls".into(), json!(expected.iter().map(|e| json!({ "name": e["name"], "arguments": e["arguments"] })).collect::<Vec<_>>()));
+    }
+    if ans.is_empty() || (test.get("output_schema").is_some() && !ans.contains_key("output") && ans.get("tool_calls").map_or(true, |t| t.as_array().map_or(true, |a| a.is_empty()))) {
+        return None;
+    }
+    Some(Value::Object(ans))
+}
+
+fn recorded(answer: &Value) -> crate::providers::Normalized {
+    use crate::providers::{Class, Normalized};
+    Normalized {
+        class: match answer.get("class").and_then(Value::as_str) {
+            Some("schema_rejected") => Class::SchemaRejected,
+            Some("api_error") => Class::ApiError,
+            Some("refusal") => Class::Refusal,
+            Some("truncated") => Class::Truncated,
+            _ => Class::Ok,
+        },
+        http_status: 200,
+        text: match (answer.get("text").and_then(Value::as_str), answer.get("output")) {
+            (Some(t), _) => Some(t.to_string()),
+            (None, Some(o)) => Some(o.to_string()),
+            _ => None,
+        },
+        tool_calls: answer.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default(),
+        error: None,
+        input_tokens: None,
+        output_tokens: None,
+        latency_ms: 0,
+        retry_after_s: None,
+        unsupported_param: None,
+        request: Value::Null,
+        response: Value::Null,
+    }
+}
+
+/// First concrete reason a graded answer did not pass, for the report.
+fn why(stages: &Value) -> String {
+    if let Some(e) = stages.pointer("/parse/error").and_then(Value::as_str) {
+        return e.to_string();
+    }
+    for key in ["schema", "constraints"] {
+        if let Some(e) = stages.pointer(&format!("/{key}/errors/0")).and_then(Value::as_str) {
+            return format!("{key}: {e}");
+        }
+    }
+    for c in stages["checks"].as_array().into_iter().flatten() {
+        if c["passed"] == false {
+            let detail = c.pointer("/diffs/0").or_else(|| c.get("detail")).or_else(|| c.get("actual")).map(|d| d.to_string()).unwrap_or_default();
+            return format!("check {}: {}", text(&c["id"]), detail.chars().take(220).collect::<String>());
+        }
+    }
+    String::new()
+}
+
+async fn check_dataset(state: &AppState, file: &str, answers: Option<&str>, json_out: bool) -> Result<i32, String> {
+    let content = std::fs::read_to_string(file).map_err(|e| format!("Cannot read {file}: {e}"))?;
+    let loaded = crate::dataset::load(&content, file).map_err(|errs| errs.join("\n"))?;
+    let answers: Option<Value> = match answers {
+        Some(p) => Some(serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| format!("Cannot read {p}: {e}"))?).map_err(|e| format!("{p} is not JSON: {e}"))?),
+        None => None,
+    };
+    let ctx = crate::grader::JudgeCtx { http: &state.http, target: None, timeout: std::time::Duration::from_secs(1) };
+    let (mut rows, mut failed, mut unverified) = (Vec::new(), 0, 0);
+    for t in &loaded.tests {
+        let id = text(&t["id"]);
+        let expected = t.pointer("/grading/expected_outcome").and_then(Value::as_str).unwrap_or("pass").to_string();
+        let answer = match &answers {
+            Some(a) => a.get(&id).cloned(),
+            // These outcomes are decided by the provider, so there is nothing to grade offline.
+            None if ["schema_rejected", "refusal", "truncated"].contains(&expected.as_str()) => None,
+            None => example_of(t),
+        };
+        let row = match answer {
+            None => {
+                unverified += 1;
+                json!({ "test": id, "expected": expected, "outcome": null, "ok": null, "why": if answers.is_some() { "no answer recorded" } else { "no example to grade" } })
+            }
+            Some(a) => {
+                let g = crate::grader::grade(t, &recorded(&a), &ctx).await;
+                let ok = g.outcome == expected;
+                if !ok {
+                    failed += 1;
+                }
+                json!({ "test": id, "expected": expected, "outcome": g.outcome, "ok": ok, "score": g.score, "why": if ok { String::new() } else { why(&g.stages) } })
+            }
+        };
+        rows.push(row);
+    }
+    let report = json!({
+        "name": loaded.name, "version": loaded.version, "n_tests": loaded.tests.len(), "content_hash": loaded.content_hash,
+        "warnings": loaded.warnings, "failed": failed, "unverified": unverified, "results": rows,
+    });
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        println!("{} {}: {} tests, {} graded, {} failed, {} not graded.", loaded.name, loaded.version, loaded.tests.len(),
+                 loaded.tests.len() - unverified, failed, unverified);
+        for w in &loaded.warnings {
+            println!("  warning: {w}");
+        }
+        let shown: Vec<Vec<String>> = report["results"].as_array().unwrap().iter().filter(|r| r["ok"] != true)
+            .map(|r| vec![text(&r["test"]), text(&r["expected"]), if r["outcome"].is_null() { "-".into() } else { text(&r["outcome"]) }, text(&r["why"])])
+            .collect();
+        if !shown.is_empty() {
+            table(&["TEST", "EXPECTS", "GOT", "WHY"], &shown);
+        }
+    }
+    Ok(if failed > 0 { 1 } else { 0 })
+}
+
 pub async fn run(state: AppState, cmd: Cmd, json_out: bool) -> i32 {
     match dispatch(&state, cmd, json_out).await {
         Ok(code) => code,
@@ -573,6 +710,7 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
         }
 
         Cmd::Datasets { cmd } => match cmd {
+            Some(DatasetsCmd::Check { file, answers }) => return check_dataset(state, &file, answers.as_deref(), json_out).await,
             Some(DatasetsCmd::Add { file }) => {
                 let content = std::fs::read_to_string(&file).map_err(|e| format!("Cannot read {file}: {e}"))?;
                 let (status, Json(v)) = upload_dataset(State(state.clone()), Json(body(json!({ "filename": file, "content": content }))?)).await;

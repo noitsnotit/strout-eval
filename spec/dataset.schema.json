@@ -62,7 +62,9 @@
     },
     "toolName": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      "description": "Sent as written. Providers accept roughly ^[A-Za-z0-9_-]{1,64}$; probes may go outside that on purpose.",
+      "minLength": 1,
+      "maxLength": 512
     },
     "jsonSchemaObject": {
       "type": "object",

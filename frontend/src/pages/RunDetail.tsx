@@ -142,7 +142,7 @@ export function Inspector({ resultId, trials, run, onSelect, onClose }: { result
                     {c.detail && !c.passed && <Code value={c.detail} />}
                     {c.judge?.verdict && (
                       <blockquote className="judge">
-                        <p>{c.judge.verdict.reasoning}</p>
+                        <p>{c.judge.verdict.explanation ?? c.judge.verdict.reasoning}</p>
                         <footer>
                           {c.judge.judge}: {c.judge.verdict.verdict ?? `score ${c.judge.verdict.score}`}
                         </footer>

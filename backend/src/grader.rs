@@ -27,7 +27,12 @@ pub struct JudgeCtx<'a> {
 /// Equality with object key order ignored and numbers compared by value (1 == 1.0).
 pub fn canon_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        // Integers are compared exactly: going through f64 would make 2^53 + 1 equal to 2^53.
+        (Value::Number(x), Value::Number(y)) => match (x.as_i64(), y.as_i64(), x.as_u64(), y.as_u64()) {
+            (Some(a), Some(b), _, _) => a == b,
+            (_, _, Some(a), Some(b)) => a == b,
+            _ => x.as_f64() == y.as_f64(),
+        },
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| canon_eq(p, q)),
         (Value::Object(x), Value::Object(y)) => {
             x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).map_or(false, |w| canon_eq(v, w)))
@@ -143,7 +148,11 @@ impl<'a> Cmp<'a> {
                 "unordered" => return self.unordered(rule, exp, act, path),
                 "exact" => {}
                 _ => {
-                    let ok = act.map_or(false, |a| leaf_match(rule, exp.unwrap_or(&Value::Null), a));
+                    let ok = match (exp, act) {
+                        // An expected null is matched by null only, whatever the rule says about text or numbers.
+                        (Some(Value::Null), Some(a)) if matches!(kind, "normalized" | "number" | "ignore_case") => a.is_null(),
+                        _ => act.map_or(false, |a| leaf_match(rule, exp.unwrap_or(&Value::Null), a)),
+                    };
                     return self.unit(ok, path, exp, act, kind);
                 }
             }
@@ -184,6 +193,7 @@ impl<'a> Cmp<'a> {
             }
             (Some(e), Some(a)) => {
                 let ok = match self.default {
+                    Some(_) if e.is_null() => a.is_null(),
                     Some(d) => leaf_match(d, e, a),
                     None => canon_eq(e, a),
                 };
@@ -358,10 +368,10 @@ fn judge_prompt(check: &Value, test: &Value, graded_part: &Value, calls: &[Value
     let tool_calls = serde_json::to_string_pretty(calls).unwrap_or_default();
     let scale_note = match check.get("scale") {
         Some(s) if s.is_object() => format!(
-            "Give an integer score from {} to {}. Write your reasoning first, then the score.",
+            "Give an integer score from {} to {}. Write a short explanation first, then the score.",
             s["min"], s["max"]
         ),
-        _ => "Decide pass or fail. Write your reasoning first, then the verdict.".to_string(),
+        _ => "Decide pass or fail. Write a short explanation first, then the verdict.".to_string(),
     };
     if let Some(tpl) = check.get("prompt_template").and_then(Value::as_str) {
         let filled = tpl
@@ -406,18 +416,18 @@ async fn judge_check(check: &Value, test: &Value, part: &Value, calls: &[Value],
     };
     let numeric = check.get("scale").map_or(false, Value::is_object);
     let verdict_schema = if numeric {
-        json!({ "type": "object", "properties": { "reasoning": { "type": "string" }, "score": { "type": "integer" } },
-                "required": ["reasoning", "score"], "additionalProperties": false })
+        json!({ "type": "object", "properties": { "explanation": { "type": "string" }, "score": { "type": "integer" } },
+                "required": ["explanation", "score"], "additionalProperties": false })
     } else {
-        json!({ "type": "object", "properties": { "reasoning": { "type": "string" }, "verdict": { "type": "string", "enum": ["pass", "fail"] } },
-                "required": ["reasoning", "verdict"], "additionalProperties": false })
+        json!({ "type": "object", "properties": { "explanation": { "type": "string" }, "verdict": { "type": "string", "enum": ["pass", "fail"] } },
+                "required": ["explanation", "verdict"], "additionalProperties": false })
     };
     let prompt = judge_prompt(check, test, part, calls);
     let verdict: Value = if target.provider == "mock" {
         if numeric {
-            json!({ "reasoning": "Mock judge: no model was called.", "score": check["scale"]["max"] })
+            json!({ "explanation": "Mock judge: no model was called.", "score": check["scale"]["max"] })
         } else {
-            json!({ "reasoning": "Mock judge: no model was called.", "verdict": "pass" })
+            json!({ "explanation": "Mock judge: no model was called.", "verdict": "pass" })
         }
     } else {
         let spec = CallSpec {

@@ -89,6 +89,11 @@ fn looks_like_schema_error(msg: &str, param: &str, code: &str) -> bool {
         || m.contains("output_config")
         || m.contains("input_schema")
         || m.contains("grammar")
+        // Anthropic names the offending tool by path ("tools.3.custom.name: ...") and has its own wording
+        // for the strict-tool and compilation limits. "tool_choice: ..." errors are not about the definition.
+        || m.contains("tools.")
+        || m.contains("strict tool")
+        || m.contains("too complex")
 }
 
 // ------------------------------------------------------------------ OpenAI Responses API
@@ -223,9 +228,19 @@ pub fn anthropic_request(spec: &CallSpec, model: &str) -> Value {
     let mut messages = Vec::new();
     for m in &spec.messages {
         match m["role"].as_str().unwrap_or("") {
-            "tool" => messages.push(json!({ "role": "user", "content": [{
-                "type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"],
-            }]})),
+            "tool" => {
+                let block = json!({ "type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"] });
+                // The results of one parallel batch go into a single user message.
+                let joined = messages.last_mut().and_then(|last: &mut Value| {
+                    let only_results = last["role"] == "user"
+                        && last["content"].as_array().map_or(false, |a| a.iter().all(|b| b["type"] == "tool_result"));
+                    if only_results { last["content"].as_array_mut() } else { None }
+                });
+                match joined {
+                    Some(blocks) => blocks.push(block),
+                    None => messages.push(json!({ "role": "user", "content": [block] })),
+                }
+            }
             "assistant" => {
                 let mut blocks = Vec::new();
                 if let Some(c) = m.get("content").and_then(Value::as_str) {
@@ -329,7 +344,7 @@ fn anthropic_parse(status: u16, body: &Value, n: &mut Normalized) {
     }
     n.class = match body["stop_reason"].as_str().unwrap_or("") {
         "refusal" => Class::Refusal,
-        "max_tokens" => Class::Truncated,
+        "max_tokens" | "model_context_window_exceeded" => Class::Truncated,
         _ => Class::Ok,
     };
 }

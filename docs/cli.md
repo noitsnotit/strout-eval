@@ -34,6 +34,7 @@ Without installing, `cargo run --release -- <command>` from `backend/` does the 
 | `strout-eval datasets` | List datasets |
 | `strout-eval datasets show DATASET` | A dataset's tests |
 | `strout-eval datasets add FILE` | Validate a YAML or JSON dataset and save it |
+| `strout-eval datasets check FILE [--answers FILE]` | Validate a dataset file without saving it and grade answers offline; no model is called |
 | `strout-eval run -d DATASET... -m SPEC...` | Run an evaluation and wait for it |
 | `strout-eval evals` | List evaluations, newest first |
 | `strout-eval show ID [--full]` | One evaluation: runs, per-test results, failures |
@@ -133,3 +134,19 @@ strout-eval result 23 --part response    # raw provider response
 ```
 
 `--part` always prints JSON. Without it, `--json` prints everything at once.
+
+## Checking a dataset before you run it
+
+`strout-eval datasets check FILE` loads the file, reports lint errors and warnings, and then grades every test
+against **its own known-good answer** with the real grading pipeline. No model is called and nothing is saved.
+
+The answer comes from the test's `metadata.example` (`{output: <JSON>}`, `{tool_calls: [{name, arguments}]}`, or
+`{text: "<raw reply>"}`), and otherwise from the checks themselves: the `expected` value of an un-pathed `exact` or
+`fields` check, and the expected calls of a `tool_calls` check when each lists its arguments. A test whose own answer
+does not produce its `expected_outcome` is a broken test: the command lists it with the first reason and exits with
+status 1. Tests that expect `schema_rejected`, `refusal` or `truncated` are decided by a provider and are reported as
+not graded.
+
+`--answers FILE` grades recorded answers instead: a JSON object `{"<test id>": {"output": ...}}` with the same answer
+shapes, plus an optional `"class"` of `refusal`, `truncated`, `schema_rejected` or `api_error`. This is how you check
+a dataset against answers written by a person or by another model before spending API calls on it.

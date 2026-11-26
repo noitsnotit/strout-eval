@@ -17,12 +17,77 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
+/// A JSON number as an exact decimal: (mantissa, digits after the point).
+fn decimal(n: &serde_json::Number) -> Option<(i128, u32)> {
+    let text = n.to_string();
+    let (body, exp) = match text.split_once(['e', 'E']) {
+        Some((b, e)) => (b, e.parse::<i32>().ok()?),
+        None => (text.as_str(), 0),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    let mantissa: i128 = format!("{int}{frac}").parse().ok()?;
+    let scale = frac.len() as i32 - exp;
+    if scale >= 0 {
+        (scale <= 30).then_some((mantissa, scale as u32))
+    } else {
+        Some((mantissa.checked_mul(10i128.checked_pow((-scale) as u32)?)?, 0))
+    }
+}
+
+/// `multipleOf` in decimal arithmetic. The library divides floats, which makes 19.99 fail
+/// `multipleOf: 0.01`, the most common use of the keyword.
+struct DecimalMultipleOf {
+    divisor: serde_json::Number,
+    location: jsonschema::paths::Location,
+}
+
+impl DecimalMultipleOf {
+    fn holds(&self, instance: &Value) -> bool {
+        let Value::Number(n) = instance else { return true };
+        let exact = (|| {
+            let ((a, sa), (b, sb)) = (decimal(n)?, decimal(&self.divisor)?);
+            let scale = sa.max(sb);
+            let a = a.checked_mul(10i128.checked_pow(scale - sa)?)?;
+            let b = b.checked_mul(10i128.checked_pow(scale - sb)?)?;
+            (b != 0).then(|| a % b == 0)
+        })();
+        exact.unwrap_or_else(|| {
+            let q = n.as_f64().unwrap_or(0.0) / self.divisor.as_f64().unwrap_or(1.0);
+            (q - q.round()).abs() < 1e-9
+        })
+    }
+}
+
+impl jsonschema::Keyword for DecimalMultipleOf {
+    fn validate<'i>(&self, instance: &'i Value, location: &jsonschema::paths::LazyLocation) -> Result<(), jsonschema::ValidationError<'i>> {
+        if self.holds(instance) {
+            Ok(())
+        } else {
+            Err(jsonschema::ValidationError::custom(
+                self.location.clone(),
+                location.into(),
+                instance,
+                format!("{instance} is not a multiple of {}", self.divisor),
+            ))
+        }
+    }
+    fn is_valid(&self, instance: &Value) -> bool {
+        self.holds(instance)
+    }
+}
+
 /// Validate `instance` against `schema` (JSON Schema 2020-12, format assertions on).
 /// `Err` means the schema itself could not be compiled.
 pub fn validate(schema: &Value, instance: &Value) -> Result<Vec<String>, String> {
     let v = jsonschema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .should_validate_formats(true)
+        .with_keyword("multipleOf", |_, value, location| match value {
+            Value::Number(d) if d.as_f64().map_or(false, |x| x > 0.0) => {
+                Ok(Box::new(DecimalMultipleOf { divisor: d.clone(), location }) as Box<dyn jsonschema::Keyword>)
+            }
+            other => Err(jsonschema::ValidationError::custom(location, jsonschema::paths::Location::new(), other, "multipleOf must be a number greater than 0")),
+        })
         .build(schema)
         .map_err(|e| e.to_string())?;
     Ok(v.iter_errors(instance)

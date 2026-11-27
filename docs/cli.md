@@ -21,6 +21,9 @@ cd ../backend && cargo install --path .       # puts strout-eval in ~/.cargo/bin
 
 Without installing, `cargo run --release -- <command>` from `backend/` does the same.
 
+When strout-eval runs in Docker, use `scripts/strout-eval-docker <command>` instead: it runs the command inside the
+container, against the database the web UI uses there. See [docker.md](docker.md).
+
 ## Commands
 
 | Command | What it does |
@@ -48,6 +51,7 @@ Without installing, `cargo run --release -- <command>` from `backend/` does the 
 | `strout-eval requests ID... [--failed] [--outcome O]... [--test TEXT]` | The provider's request id of every call, to report a problem |
 | `strout-eval result RESULT_ID [--part P]` | One trial in detail |
 | `strout-eval delete ID` | Delete an evaluation or a single run |
+| `strout-eval backup FILE` | Write a complete copy of the database to one file; safe while it is in use |
 
 `DATASET` is a dataset id or name; a name resolves to its newest version.
 

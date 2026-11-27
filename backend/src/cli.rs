@@ -130,6 +130,13 @@ pub enum Cmd {
     },
     /// Delete an evaluation (grp_...) or a single run (run_...) with its results.
     Delete { id: String },
+    /// Write a complete copy of the database to one file. Safe while the web UI or a run is using it.
+    ///
+    /// Use it to keep a backup, or to move results between a database on this machine and the one in Docker.
+    Backup {
+        /// Where to write the copy. The file must not exist yet.
+        file: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1201,6 +1208,21 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                     Some(n) => println!("{id} is now called \"{n}\"."),
                     None => println!("{id} goes by its start time again."),
                 }
+            }
+        }
+
+        Cmd::Backup { file } => {
+            if std::path::Path::new(&file).exists() {
+                return Err(format!("{file} already exists. Choose another name, or remove it first."));
+            }
+            // VACUUM INTO writes one consistent file, including what is still in the write-ahead log.
+            let db = state.db.lock().unwrap();
+            db.execute("VACUUM INTO ?1", [&file]).map_err(|e| format!("Could not write {file}: {e}"))?;
+            let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            if json_out {
+                emit(&json!({ "file": file, "bytes": bytes }));
+            } else {
+                println!("Wrote {file} ({:.1} MB).", bytes as f64 / 1_048_576.0);
             }
         }
 

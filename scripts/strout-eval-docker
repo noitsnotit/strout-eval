@@ -1,0 +1,25 @@
+#!/bin/sh
+# The strout-eval command line, run inside the Docker container, so it reads and writes the same database
+# as the web UI that runs there. Use it wherever the docs say `strout-eval`:
+#
+#   scripts/strout-eval-docker evals --json
+#   scripts/strout-eval-docker compare grp_XXXX
+#   scripts/strout-eval-docker run -d strout-spellings -m openai/gpt-6-luna
+#
+# It works from any folder. File arguments are read inside the container, where this repository is mounted
+# read-only at /work: give them relative to the repository root, such as datasets/suite/tools.yaml.
+# API keys are the ones the container was started with (your shell or .env).
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker was not found. Install Docker, or use the strout-eval command directly." >&2
+  exit 127
+fi
+
+# -T: no terminal emulation, so --json output can be piped as it is.
+if [ -n "$(docker compose --project-directory "$here" ps --status running -q strout-eval 2>/dev/null)" ]; then
+  exec docker compose --project-directory "$here" exec -T strout-eval strout-eval "$@"
+fi
+# The service is not up: use a one-off container on the same volume. It is removed when the command ends.
+exec docker compose --project-directory "$here" run --rm -T --no-deps strout-eval strout-eval "$@"

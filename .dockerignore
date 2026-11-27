@@ -1,0 +1,15 @@
+# Keep the build context small and keep local data and secrets out of the image.
+.git
+**/target
+**/node_modules
+frontend/dist
+.env
+.env.*
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+Claude outputs/
+docs
+tools
+scripts

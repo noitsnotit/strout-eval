@@ -15,6 +15,10 @@ strout-eval result 23 --part verdict            # why one trial got its outcome
 strout-eval requests grp_XXXX --failed --json   # provider request ids of the failed calls, to report a problem
 ```
 
+- If strout-eval runs in Docker here (`docker compose ps` lists a `strout-eval` service), the data is in a Docker
+  volume and a `strout-eval` installed on the machine would read a different, probably empty, database. Call
+  `scripts/strout-eval-docker` instead, with the same arguments. It runs the command inside the container.
+  File arguments must be paths inside this repository, relative to its root. See `docs/docker.md`.
 - Model spec: `provider/model[:effort[,effort...]][@template][#key[,key...]]`. Each effort and each key is a separate run.
 - Repeat `-d` to run several datasets in one evaluation. Test ids in results are `<dataset name>/<test id>`.
 - `run` blocks until done. JSON goes to stdout; progress and errors go to stderr. Exit `1` means the command failed,

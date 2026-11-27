@@ -1,0 +1,47 @@
+# The whole of strout-eval with one command:
+#
+#   docker compose up --build -d        build, start, and leave it running
+#   open http://localhost:8787
+#   docker compose up --build -d        again after changing the code: results are still there
+#   docker compose down                 stop it (results stay); add -v to delete the results too
+#
+# API keys come from your shell or from a file named .env next to this one, for example:
+#   OPENAI_API_KEY=sk-...
+#   ANTHROPIC_API_KEY=sk-ant-...
+# .env is ignored by git and is never copied into the image.
+
+name: strout-eval
+
+services:
+  strout-eval:
+    build: .
+    image: strout-eval:local
+    restart: unless-stopped
+    ports:
+      # This machine only: the web UI has no login. Change the port with STROUT_PORT.
+      - "127.0.0.1:${STROUT_PORT:-8787}:8787"
+    environment:
+      # Passed through from your shell when they are set there.
+      - OPENAI_API_KEY
+      - ANTHROPIC_API_KEY
+      - OPENAI_BASE_URL
+      - ANTHROPIC_BASE_URL
+      - STROUT_MOCK
+      # The time zone the command line uses for names like "Run at 2026-11-26 17:05". UTC when unset.
+      - TZ
+    env_file:
+      # Everything in .env reaches the container, so named keys (OPENAI_API_KEY_WORK) and variables that
+      # custom headers refer to (${GATEWAY_TOKEN}) work too. The file is optional.
+      - path: .env
+        required: false
+    volumes:
+      # The database. A named volume, so it outlives the container and every rebuild of the image.
+      - strout-data:/data
+      # This repository, read-only, so the command line in the container can read dataset files from it.
+      - .:/work:ro
+    extra_hosts:
+      # Lets a base URL reach a service on this machine as http://host.docker.internal:PORT, on Linux too.
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  strout-data:

@@ -47,6 +47,37 @@ cd ../backend && cargo install --path .         # install the `strout-eval` comm
 strout-eval                                     # then open http://127.0.0.1:8787
 ```
 
+### Or with Docker
+
+With Docker you need neither Rust nor Node:
+
+```sh
+git clone https://github.com/noitsnotit/strout-eval && cd strout-eval
+docker compose up --build -d                    # then open http://localhost:8787
+```
+
+That one command builds the web UI and the program into an image and starts it. Run it again after you change the
+code: the image is rebuilt and your results are still there, because the database lives in a Docker volume
+(`strout-data`) and not in the image. `docker compose down` stops it and keeps the results; `docker compose down -v`
+deletes them too.
+
+API keys come from your shell, or from a file named `.env` next to `docker-compose.yml` (ignored by git, never
+copied into the image):
+
+```sh
+OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+The command line works against the same database through a small wrapper, from any folder:
+
+```sh
+scripts/strout-eval-docker evals
+scripts/strout-eval-docker compare grp_XXXX --json
+```
+
+More, including how to move existing results into Docker: [docs/docker.md](docs/docker.md).
+
 Then, in the browser:
 
 1. **Add an API key** on the Providers page. (Or set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` before you start.)
@@ -191,7 +222,9 @@ judge model. The whole format is in [docs/dataset-spec.md](docs/dataset-spec.md)
 | `catalog/models.json` | The model catalog |
 | `spec/dataset.schema.json` | The dataset format as a JSON Schema |
 | `tools/` | Generators for the two generated datasets (`strout-keywords`, `strout-limits`) |
-| `docs/` | The dataset format, the test suite, the command line |
+| `Dockerfile`, `docker-compose.yml` | Everything in one container, with the database in a volume |
+| `scripts/strout-eval-docker` | The command line, run inside that container |
+| `docs/` | The dataset format, the test suite, the command line, Docker |
 
 In the backend, `providers.rs` builds the requests for both APIs and reads their replies, `grader.rs` is the grading
 pipeline, `runner.rs` handles concurrency, rate limits and retries, `dataset.rs` loads and validates datasets,

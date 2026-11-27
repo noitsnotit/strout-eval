@@ -17,6 +17,7 @@ use clap::{Args, Parser, Subcommand};
         strout-eval models --json                                  # what can be run\n  \
         strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5 --json\n  \
         strout-eval show <evaluation id> --json                    # runs, per-test results, failures\n  \
+        strout-eval compare <evaluation id> --json                 # which run is better, like for like\n  \
         strout-eval result <result id> --part output --json        # one trial in detail"
 )]
 pub struct Cli {
@@ -40,6 +41,14 @@ pub enum Cmd {
     },
     /// Show which API keys were found in the environment.
     Providers,
+    /// List, set or remove the custom HTTP headers sent with every request to a provider.
+    ///
+    /// Values are saved as typed. For a secret, write ${NAME}: it is read from the environment when a request is
+    /// sent and never saved. The headers that carry the API key cannot be replaced.
+    Headers {
+        #[command(subcommand)]
+        cmd: Option<HeadersCmd>,
+    },
     /// Show the model catalog, or switch models on and off.
     Models {
         /// Only this provider: openai or anthropic.
@@ -70,6 +79,21 @@ pub enum Cmd {
         #[arg(long)]
         full: bool,
     },
+    /// Compare the runs of an evaluation: coverage, results, latency, tokens and head to head.
+    ///
+    /// Results, latency and tokens are only comparable on the same work. By default they count the tests every run
+    /// got an answer for, whenever the runs did not all answer the same tests; coverage always counts every test.
+    Compare {
+        /// One evaluation id (grp_...), or two or more run ids (run_...) from any evaluations.
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Tests that count: all, answered (every run got an answer), passed (every run passed every trial), or auto.
+        #[arg(long, default_value = "auto", value_parser = ["auto", "all", "answered", "passed"])]
+        basis: String,
+        /// Also break the rates down: dataset, kind, or a tag family such as feature, task or stress.
+        #[arg(long, value_name = "GROUPING")]
+        by: Option<String>,
+    },
     /// Show one trial in detail.
     Result {
         /// Result id, as listed under "failures" by `show`.
@@ -80,6 +104,19 @@ pub enum Cmd {
     },
     /// Delete an evaluation (grp_...) or a single run (run_...) with its results.
     Delete { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum HeadersCmd {
+    /// Add a header, or replace the one with the same name.
+    Set {
+        /// openai or anthropic.
+        provider: String,
+        name: String,
+        value: String,
+    },
+    /// Remove a header.
+    Remove { provider: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -94,15 +131,18 @@ pub enum ModelsCmd {
 
 #[derive(Subcommand)]
 pub enum TemplatesCmd {
-    /// Add a template: provider-native request parameters that models can share.
+    /// Add a template: provider-native request parameters and headers that models can share.
     Add {
         #[arg(long, short)]
         provider: String,
         #[arg(long, short)]
         name: String,
         /// JSON object merged into every request, e.g. '{"max_output_tokens": 25000}'.
-        #[arg(long)]
+        #[arg(long, default_value = "{}")]
         params: String,
+        /// HTTP header added to every request, as 'Name: value'. Repeatable. Replaces the provider's header of that name.
+        #[arg(long = "header", short = 'H', value_name = "NAME: VALUE")]
+        headers: Vec<String>,
         /// Offer it only for this model. Repeatable. Default: every model of the provider.
         #[arg(long = "model", short)]
         models: Vec<String>,
@@ -211,6 +251,152 @@ fn table(headers: &[&str], rows: &[Vec<String>]) {
     line(headers.iter().map(|h| h.to_string()).collect());
     for r in rows {
         line(r.clone());
+    }
+}
+
+/// The comparison as text: one column per run, the same figures as the Overview tab of the web UI.
+fn print_comparison(o: &Value, by: Option<&str>) {
+    let list = |k: &str| o[k].as_array().cloned().unwrap_or_default();
+    let (runs, stats, cover) = (list("runs"), list("stats"), list("coverage"));
+    let names: Vec<String> = runs.iter().map(|r| text(&r["label"])).collect();
+    let n = |v: &Value| v.as_i64().unwrap_or(0);
+    let p1 = |v: &Value| v.as_f64().map_or("-".into(), |x| format!("{:.1}%", x * 100.0));
+    let ms = |v: &Value| v.as_f64().map_or("-".into(), |x| format!("{x:.0} ms"));
+    let whole = |v: &Value| v.as_f64().map_or("-".into(), |x| format!("{x:.0}"));
+    let (all, basis) = (n(&o["counts"]["all"]), text(&o["basis"]));
+    let counted = n(&o["counts"][basis.as_str()]);
+    match basis.as_str() {
+        "answered" => println!("Results, latency and tokens count the {counted} of {all} tests every run got an answer for. Coverage counts all {all}."),
+        "passed" => println!("Results, latency and tokens count the {counted} of {all} tests every run passed on every trial. Coverage counts all {all}."),
+        _ if runs.len() > 1 && n(&o["counts"]["answered"]) < all => println!(
+            "Every figure counts all {all} tests. The runs did not all answer the same ones ({} in common), so latency and tokens cover different work for each. Use --basis answered to compare like for like.",
+            n(&o["counts"]["answered"])
+        ),
+        _ => println!("Every figure counts all {all} tests."),
+    }
+    println!();
+
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut line = |label: &str, cells: Vec<String>, diff: String| {
+        let mut r = vec![label.to_string()];
+        r.extend(cells);
+        if runs.len() == 2 {
+            r.push(diff);
+        }
+        rows.push(r);
+    };
+    // The difference of two runs: points for shares, a plain count for counts, percent for everything else.
+    let diff = |vals: &[&Value], kind: &str| -> String {
+        match (vals.first().and_then(|v| v.as_f64()), vals.get(1).and_then(|v| v.as_f64())) {
+            (Some(a), Some(b)) if a == b => "same".into(),
+            (Some(a), Some(b)) => match kind {
+                "pts" => format!("{:+.1} pts", (a - b) * 100.0),
+                "count" => format!("{:+.0}", a - b),
+                _ if b != 0.0 => format!("{:+.0}%", (a - b) / b * 100.0).replace("-0%", "0%").replace("+0%", "0%"),
+                _ => "-".into(),
+            },
+            _ => "-".into(),
+        }
+    };
+    let col = |src: &[Value], key: &str| -> Vec<Value> { src.iter().map(|s| s[key].clone()).collect() };
+    let mut add = |label: &str, vals: Vec<Value>, show: &dyn Fn(usize, &Value) -> String, kind: &str| {
+        let cells = vals.iter().enumerate().map(|(i, v)| show(i, v)).collect();
+        line(label, cells, diff(&vals.iter().collect::<Vec<_>>(), kind));
+    };
+    add("COVERAGE, all tests", vec![Value::Null; runs.len()], &|_, _| String::new(), "");
+    add("  tests answered", col(&cover, "answered_share"), &|i, _| format!("{} of {}", n(&cover[i]["answered"]), n(&cover[i]["tests"])), "pts");
+    add("  schemas rejected", col(&cover, "rejected"), &|_, v| whole(v), "count");
+    if runs.len() > 1 {
+        add("  answered by this run only", col(&cover, "only"), &|_, v| whole(v), "count");
+    }
+    add("RESULTS", vec![Value::Null; runs.len()], &|_, _| String::new(), "");
+    add("  success", col(&stats, "success"), &|_, v| p1(v), "pts");
+    add("  conformant output", col(&stats, "conformant"), &|_, v| p1(v), "pts");
+    add("  tests passing every trial", col(&stats, "clean_share"), &|i, _| format!("{} of {}", n(&stats[i]["clean"]), n(&stats[i]["tests"])), "pts");
+    add("LATENCY, answered calls", vec![Value::Null; runs.len()], &|_, _| String::new(), "");
+    for (label, key) in [("  p50", "p50"), ("  p90", "p90"), ("  p99", "p99"), ("  first call per schema, p50", "cold_p50"), ("  repeat calls, p50", "warm_p50")] {
+        add(label, col(&stats, key), &|_, v| ms(v), "pct");
+    }
+    for (title, side) in [("OUTPUT TOKENS, per answered call", "output"), ("INPUT TOKENS, per answered call", "input")] {
+        add(title, vec![Value::Null; runs.len()], &|_, _| String::new(), "");
+        add("  mean", col(&stats, &format!("{side}_per_call")), &|_, v| whole(v), "pct");
+        for p in ["p50", "p90", "p99"] {
+            add(&format!("  {p}"), col(&stats, &format!("{side}_{p}")), &|_, v| whole(v), "pct");
+        }
+    }
+    add("TOTALS", vec![Value::Null; runs.len()], &|_, _| String::new(), "");
+    add("  tokens, input and output", col(&stats, "tokens"), &|_, v| whole(v), "pct");
+    add("  run time, every test", col(&stats, "run_ms"), &|_, v| v.as_f64().map_or("-".into(), |x| format!("{:.1} s", x / 1000.0)), "pct");
+    let mut headers: Vec<&str> = vec![""];
+    headers.extend(names.iter().map(String::as_str));
+    if runs.len() == 2 {
+        headers.push("DIFFERENCE");
+    }
+    for r in rows.iter_mut().filter(|r| !r[0].starts_with(' ')) {
+        r.last_mut().unwrap().clear();
+    }
+    table(&headers, &rows);
+
+    let pairs = list("pairs");
+    if !pairs.is_empty() {
+        println!("\nHEAD TO HEAD, the same test in both runs");
+        for d in &pairs {
+            let (a, b) = (&names[n(&d["a"]) as usize], &names[n(&d["b"]) as usize]);
+            let p = d["p_value"].as_f64().map_or(String::new(), |p| if p < 0.001 { ", sign test p < 0.001".into() } else { format!(", sign test p = {p:.3}") });
+            println!(
+                "  {a} vs {b}\n    better result: {} vs {}, the same on {} ({} both always succeed, {} both always fail, {} mixed){p}",
+                n(&d["a_better"]), n(&d["b_better"]), n(&d["both_pass"]) + n(&d["both_fail"]) + n(&d["mixed"]), n(&d["both_pass"]), n(&d["both_fail"]), n(&d["mixed"])
+            );
+            if n(&d["paired"]) > 0 {
+                println!(
+                    "    faster: {} vs {} over {} tests both answered; on a typical test {a} takes {:.2}x as long as {b}",
+                    n(&d["a_faster"]), n(&d["b_faster"]), n(&d["paired"]), d["latency_ratio"].as_f64().unwrap_or(0.0)
+                );
+            }
+        }
+    }
+
+    if let Some(by) = by {
+        for (metric, title) in [("success", "SUCCESS, share of calls"), ("coverage", "COVERAGE, share of tests answered (all tests)")] {
+            println!("\n{title}, by {by}");
+            let mut headers: Vec<&str> = vec!["", "TESTS"];
+            headers.extend(names.iter().map(String::as_str));
+            let rows: Vec<Vec<String>> = o["breakdown"][metric][by]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|g| {
+                    let mut r = vec![text(&g["name"]), text(&g["tests"])];
+                    r.extend(g["rates"].as_array().into_iter().flatten().map(pct));
+                    r
+                })
+                .collect();
+            table(&headers, &rows);
+        }
+    }
+
+    let limits = list("limits");
+    if !limits.is_empty() {
+        println!("\nLIMITS, largest value that passed every trial");
+        let mut headers: Vec<&str> = vec!["", "LARGEST TRIED"];
+        headers.extend(names.iter().map(String::as_str));
+        let rows: Vec<Vec<String>> = limits
+            .iter()
+            .map(|l| {
+                let mut r = vec![text(&l["dimension"]), l["rungs"].as_array().and_then(|r| r.last()).map_or("-".into(), text)];
+                r.extend(l["runs"].as_array().into_iter().flatten().map(|x| {
+                    if x["states"].as_array().is_some_and(|s| s.iter().all(Value::is_null)) { "-".into() } else if x["best"].is_null() { "none".into() } else { text(&x["best"]) }
+                }));
+                r
+            })
+            .collect();
+        table(&headers, &rows);
+    }
+    if by.is_none() {
+        let dims: Vec<String> = list("dimensions").iter().map(|d| text(&d["value"])).collect();
+        if !dims.is_empty() {
+            println!("\nAdd --by {} for the rates per group, or --json for everything including the curves over the run.", dims.join(" | "));
+        }
     }
 }
 
@@ -646,6 +832,55 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
             }
         }
 
+        Cmd::Headers { cmd } => {
+            // Read what the provider has now, change one entry, and save the whole set the way the web UI does.
+            let current = |v: &Value, provider: &str| -> Result<Vec<(String, String)>, String> {
+                let p = v.as_array().into_iter().flatten().find(|p| p["id"] == provider && p["mock"] != true).ok_or(format!("Unknown provider '{provider}'. Use openai or anthropic."))?;
+                Ok(p["headers"].as_array().into_iter().flatten().map(|h| (text(&h["name"]), text(&h["value"]))).collect())
+            };
+            if let Some(cmd) = cmd {
+                let Json(v) = list_providers(State(state.clone())).await;
+                let (provider, mut set) = match &cmd {
+                    HeadersCmd::Set { provider, .. } | HeadersCmd::Remove { provider, .. } => (provider.clone(), current(&v, provider)?),
+                };
+                match cmd {
+                    HeadersCmd::Set { name, value, .. } => {
+                        set.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+                        set.push((name, value));
+                    }
+                    HeadersCmd::Remove { name, .. } => {
+                        let before = set.len();
+                        set.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+                        if set.len() == before {
+                            return Err(format!("{provider} has no header named '{name}'."));
+                        }
+                    }
+                }
+                let headers: Vec<Value> = set.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect();
+                let _ = set_provider_headers(State(state.clone()), Path(provider), Json(body(json!({ "headers": headers }))?)).await.map_err(api_err)?;
+            }
+            let Json(v) = list_providers(State(state.clone())).await;
+            let listed: Vec<Value> = v.as_array().into_iter().flatten().filter(|p| p["mock"] != true).map(|p| json!({ "provider": p["id"], "headers": p["headers"] })).collect();
+            if json_out {
+                emit(&json!(listed));
+            } else {
+                let rows: Vec<Vec<String>> = listed
+                    .iter()
+                    .flat_map(|p| {
+                        p["headers"].as_array().into_iter().flatten().map(move |h| {
+                            let unset: Vec<&str> = h["unset"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                            vec![text(&p["provider"]), text(&h["name"]), text(&h["value"]), if unset.is_empty() { String::new() } else { format!("{} is not set here", unset.join(", ")) }]
+                        })
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    println!("No custom headers. Add one with: strout-eval headers set anthropic anthropic-beta some-flag-2026-01-01");
+                } else {
+                    table(&["PROVIDER", "HEADER", "VALUE", ""], &rows);
+                }
+            }
+        }
+
         Cmd::Models { provider, cmd } => {
             match cmd {
                 Some(ModelsCmd::Enable { provider, model }) => {
@@ -689,9 +924,14 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
 
         Cmd::Templates { cmd } => {
             match cmd {
-                Some(TemplatesCmd::Add { provider, name, params, models }) => {
+                Some(TemplatesCmd::Add { provider, name, params, headers, models }) => {
                     let params: Value = serde_json::from_str(&params).map_err(|e| format!("--params is not valid JSON: {e}"))?;
-                    let _ = add_template(State(state.clone()), Json(body(json!({ "provider": provider, "name": name, "params": params, "models": models }))?))
+                    let mut map = Map::new();
+                    for h in &headers {
+                        let (n, v) = h.split_once(':').ok_or(format!("--header '{h}' must look like 'Name: value'."))?;
+                        map.insert(n.trim().to_string(), json!(v.trim()));
+                    }
+                    let _ = add_template(State(state.clone()), Json(body(json!({ "provider": provider, "name": name, "params": params, "headers": map, "models": models }))?))
                         .await
                         .map_err(api_err)?;
                 }
@@ -712,10 +952,12 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                     .flatten()
                     .map(|t| {
                         let models: Vec<&str> = t["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                        vec![text(&t["id"]), text(&t["provider"]), text(&t["name"]), text(&t["params"]), if models.is_empty() { "all".into() } else { models.join(",") }]
+                        let headers: Vec<String> = t["headers"].as_object().into_iter().flatten().map(|(n, v)| format!("{n}: {}", text(v))).collect();
+                        vec![text(&t["id"]), text(&t["provider"]), text(&t["name"]), text(&t["params"]),
+                             if headers.is_empty() { "-".into() } else { headers.join("; ") }, if models.is_empty() { "all".into() } else { models.join(",") }]
                     })
                     .collect();
-                table(&["ID", "PROVIDER", "NAME", "PARAMS", "MODELS"], &rows);
+                table(&["ID", "PROVIDER", "NAME", "PARAMS", "HEADERS", "MODELS"], &rows);
             }
         }
 
@@ -839,6 +1081,23 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                 println!("\nstages:\n{}", serde_json::to_string_pretty(&r["stages"]).unwrap());
                 println!("\noutput:\n{}", serde_json::to_string_pretty(&r["output"]).unwrap());
                 println!("\nMore: --part test | request | response");
+            }
+        }
+
+        Cmd::Compare { ids, basis, by } => {
+            let key = if ids[0].starts_with("run_") { "runs" } else { "group" };
+            let q = HashMap::from([(key.to_string(), ids.join(",")), ("basis".to_string(), basis)]);
+            let Json(o) = overview(State(state.clone()), Query(q)).await.map_err(api_err)?;
+            if let Some(b) = &by {
+                if o["breakdown"]["success"].get(b).is_none() {
+                    let known: Vec<String> = o["dimensions"].as_array().into_iter().flatten().map(|d| text(&d["value"])).collect();
+                    return Err(format!("Cannot group by \"{b}\". This evaluation can be grouped by: {}.", known.join(", ")));
+                }
+            }
+            if json_out {
+                emit(&o);
+            } else {
+                print_comparison(&o, by.as_deref());
             }
         }
 

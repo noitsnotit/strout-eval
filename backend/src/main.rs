@@ -2,6 +2,7 @@ mod cli;
 mod dataset;
 mod grader;
 mod mock;
+mod overview;
 mod providers;
 mod runner;
 
@@ -129,9 +130,12 @@ impl AppState {
                provider TEXT, model TEXT, enabled INTEGER NOT NULL DEFAULT 1, custom INTEGER NOT NULL DEFAULT 0,
                PRIMARY KEY (provider, model));
              CREATE TABLE IF NOT EXISTS templates (
-               id TEXT PRIMARY KEY, provider TEXT, name TEXT, params TEXT, models TEXT, created_at TEXT);",
+               id TEXT PRIMARY KEY, provider TEXT, name TEXT, params TEXT, models TEXT, created_at TEXT);
+             CREATE TABLE IF NOT EXISTS provider_headers (
+               provider TEXT, name TEXT, value TEXT, PRIMARY KEY (provider, name));",
         )
         .expect("create tables");
+        let _ = conn.execute("ALTER TABLE templates ADD COLUMN headers TEXT", []);
         // Added after the first version; fails harmlessly when the column is already there.
         let _ = conn.execute("ALTER TABLE results ADD COLUMN dropped TEXT", []);
         let _ = conn.execute("ALTER TABLE runs ADD COLUMN heartbeat TEXT", []);
@@ -282,15 +286,42 @@ fn key_json(k: &Credential) -> Value {
     })
 }
 
+/// The custom headers saved for a provider, as typed, in name order.
+fn stored_headers(db: &Connection, provider: &str) -> Vec<(String, String)> {
+    let Ok(mut st) = db.prepare("SELECT name, value FROM provider_headers WHERE provider=?1 ORDER BY lower(name)") else { return vec![] };
+    let rows = st.query_map([provider], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+    rows.map(|r| r.flatten().collect()).unwrap_or_default()
+}
+
+/// Checks a set of headers as typed and fills in their environment references. With `sending`, a reference to a
+/// variable that is not set is an error; without it the headers are only being saved.
+fn checked_headers<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>, sending: bool) -> Result<Vec<providers::Header>, ApiError> {
+    let mut out: Vec<providers::Header> = Vec::new();
+    for (name, value) in pairs {
+        let h = providers::header(name, value, sending).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+        if out.iter().any(|o| o.name.eq_ignore_ascii_case(&h.name)) {
+            return Err(fail(StatusCode::BAD_REQUEST, format!("Header '{}' is listed twice.", h.name)));
+        }
+        out.push(h);
+    }
+    if out.len() > 30 {
+        return Err(fail(StatusCode::BAD_REQUEST, "That is more than 30 headers."));
+    }
+    Ok(out)
+}
+
 async fn list_providers(State(s): State<AppState>) -> Json<Value> {
+    let db = s.db.lock().unwrap();
     let keys = s.keys.lock().unwrap();
     let mut out: Vec<Value> = PROVIDERS
         .iter()
         .map(|(id, label, key_var, _)| {
             let mine: Vec<Value> = keys.iter().filter(|k| k.provider == *id).map(key_json).collect();
+            // `unset` names the environment variables a value refers to that this process does not have.
+            let headers: Vec<Value> = stored_headers(&db, id).into_iter().map(|(n, v)| json!({ "name": n, "unset": providers::missing_env(&v), "value": v })).collect();
             json!({
                 "id": id, "label": label, "env_var": key_var, "has_key": !mine.is_empty(), "keys": mine,
-                "default_base_url": providers::default_base(id),
+                "default_base_url": providers::default_base(id), "headers": headers,
             })
         })
         .collect();
@@ -298,6 +329,33 @@ async fn list_providers(State(s): State<AppState>) -> Json<Value> {
         out.push(json!({ "id": "mock", "label": "Mock · no API calls", "has_key": true, "mock": true, "keys": [] }));
     }
     Json(json!(out))
+}
+
+#[derive(Deserialize)]
+struct HeaderBody {
+    name: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct HeadersBody {
+    headers: Vec<HeaderBody>,
+}
+
+/// Replaces the custom headers of a provider. They go out with every request to it: evaluation calls, judge calls
+/// and key tests. Values are stored as typed; write ${NAME} to have a secret read from the environment instead.
+async fn set_provider_headers(State(s): State<AppState>, Path(provider): Path<String>, Json(b): Json<HeadersBody>) -> ApiResult {
+    if !PROVIDERS.iter().any(|p| p.0 == provider) {
+        return Err(fail(StatusCode::NOT_FOUND, "Unknown provider."));
+    }
+    let checked = checked_headers(b.headers.iter().map(|h| (h.name.as_str(), h.value.as_str())), false)?;
+    let db = s.db.lock().unwrap();
+    let _ = db.execute("DELETE FROM provider_headers WHERE provider=?1", [&provider]);
+    for h in &checked {
+        db.execute("INSERT INTO provider_headers VALUES (?1,?2,?3)", params![provider, h.name, h.shown])
+            .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    Ok(Json(json!({ "headers": checked.iter().map(|h| json!({ "name": h.name, "value": h.shown })).collect::<Vec<_>>() })))
 }
 
 #[derive(Deserialize)]
@@ -349,7 +407,11 @@ async fn key_models(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
     let Some(k) = found else {
         return Err(fail(StatusCode::NOT_FOUND, "That key no longer exists. It may have been removed, or the backend restarted."));
     };
-    match providers::list_models(&s.http, &k.provider, &k.key, k.base_url.as_deref()).await {
+    let headers = {
+        let db = s.db.lock().unwrap();
+        checked_headers(stored_headers(&db, &k.provider).iter().map(|(n, v)| (n.as_str(), v.as_str())), true)?
+    };
+    match providers::list_models(&s.http, &k.provider, &k.key, k.base_url.as_deref(), &headers).await {
         Ok(models) => Ok(Json(json!({ "models": models }))),
         Err(e) => Err(fail(StatusCode::BAD_GATEWAY, format!("The provider did not return its model list: {e}"))),
     }
@@ -446,12 +508,13 @@ fn template_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>(0)?, "provider": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
         "params": parse(r.get(3)?), "models": parse(r.get(4)?), "created_at": r.get::<_, String>(5)?,
+        "headers": r.get::<_, Option<String>>(6)?.map(parse).filter(Value::is_object).unwrap_or(json!({})),
     }))
 }
 
 async fn list_templates(State(s): State<AppState>) -> Json<Value> {
     let db = s.db.lock().unwrap();
-    let mut st = db.prepare("SELECT id, provider, name, params, models, created_at FROM templates ORDER BY provider, name").unwrap();
+    let mut st = db.prepare("SELECT id, provider, name, params, models, created_at, headers FROM templates ORDER BY provider, name").unwrap();
     let rows: Vec<Value> = st.query_map([], template_row).unwrap().flatten().collect();
     Json(json!(rows))
 }
@@ -465,6 +528,15 @@ struct TemplateBody {
     /// Models it is offered for. Empty means every model of the provider.
     #[serde(default)]
     models: Vec<String>,
+    /// HTTP headers this template adds to every request, by name. They replace the provider's headers of the same name.
+    #[serde(default)]
+    headers: Map<String, Value>,
+}
+
+fn template_headers(b: &TemplateBody) -> Result<String, ApiError> {
+    let pairs: Vec<(&str, &str)> = b.headers.iter().map(|(n, v)| (n.as_str(), v.as_str().unwrap_or(""))).collect();
+    let checked = checked_headers(pairs, false)?;
+    Ok(providers::headers_shown(&checked).unwrap_or(json!({})).to_string())
 }
 
 fn check_template(db: &Connection, b: &TemplateBody, own_id: Option<&str>) -> Result<String, ApiError> {
@@ -490,10 +562,11 @@ fn check_template(db: &Connection, b: &TemplateBody, own_id: Option<&str>) -> Re
 async fn add_template(State(s): State<AppState>, Json(b): Json<TemplateBody>) -> ApiResult {
     let db = s.db.lock().unwrap();
     let name = check_template(&db, &b, None)?;
+    let headers = template_headers(&b)?;
     let id = format!("tpl_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     db.execute(
-        "INSERT INTO templates VALUES (?1,?2,?3,?4,?5,?6)",
-        params![id, b.provider, name, b.params.to_string(), json!(b.models).to_string(), now()],
+        "INSERT INTO templates (id, provider, name, params, models, created_at, headers) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![id, b.provider, name, b.params.to_string(), json!(b.models).to_string(), now(), headers],
     )
     .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(json!({ "id": id })))
@@ -502,10 +575,11 @@ async fn add_template(State(s): State<AppState>, Json(b): Json<TemplateBody>) ->
 async fn update_template(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<TemplateBody>) -> ApiResult {
     let db = s.db.lock().unwrap();
     let name = check_template(&db, &b, Some(&id))?;
+    let headers = template_headers(&b)?;
     let n = db
         .execute(
-            "UPDATE templates SET provider=?2, name=?3, params=?4, models=?5 WHERE id=?1",
-            params![id, b.provider, name, b.params.to_string(), json!(b.models).to_string()],
+            "UPDATE templates SET provider=?2, name=?3, params=?4, models=?5, headers=?6 WHERE id=?1",
+            params![id, b.provider, name, b.params.to_string(), json!(b.models).to_string(), headers],
         )
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if n == 0 {
@@ -664,19 +738,26 @@ fn resolve_target(s: &AppState, t: &TargetBody) -> Result<Resolved, ApiError> {
 
     let mut extra = json!({});
     let mut template = None;
+    // The provider's own headers first; a template's headers replace those of the same name.
+    let mut headers = {
+        let db = s.db.lock().unwrap();
+        checked_headers(stored_headers(&db, &t.provider).iter().map(|(n, v)| (n.as_str(), v.as_str())), true)?
+    };
     if let Some(wanted) = t.template.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
         let db = s.db.lock().unwrap();
-        let found: Option<(String, String, Value)> = db
+        let found: Option<(String, String, Value, Value)> = db
             .query_row(
-                "SELECT id, name, params FROM templates WHERE provider=?1 AND (id=?2 OR lower(name)=lower(?2))",
+                "SELECT id, name, params, headers FROM templates WHERE provider=?1 AND (id=?2 OR lower(name)=lower(?2))",
                 params![t.provider, wanted],
-                |r| Ok((r.get(0)?, r.get(1)?, parse(r.get(2)?))),
+                |r| Ok((r.get(0)?, r.get(1)?, parse(r.get(2)?), parse(r.get::<_, Option<String>>(3)?.unwrap_or_default()))),
             )
             .ok();
-        let Some((id, name, params)) = found else {
+        let Some((id, name, params, mine)) = found else {
             return Err(fail(StatusCode::BAD_REQUEST, format!("No template '{wanted}' exists for {}.", t.provider)));
         };
         providers::deep_merge(&mut extra, &params);
+        let pairs: Vec<(&str, &str)> = mine.as_object().into_iter().flatten().map(|(n, v)| (n.as_str(), v.as_str().unwrap_or(""))).collect();
+        headers = providers::merge_headers(headers, checked_headers(pairs, true)?);
         template = Some(json!({ "id": id, "name": name }));
     }
     if let Some(e) = &effort {
@@ -702,7 +783,7 @@ fn resolve_target(s: &AppState, t: &TargetBody) -> Result<Resolved, ApiError> {
         if !mock_enabled() {
             return Err(fail(StatusCode::BAD_REQUEST, "The mock provider is switched off. Start with STROUT_MOCK=1 to use it."));
         }
-        let target = providers::Target { provider: "mock".into(), model, api_key: String::new(), base_url: None, extra };
+        let target = providers::Target { provider: "mock".into(), model, api_key: String::new(), base_url: None, extra, headers: vec![] };
         return Ok(Resolved { target, key_name: None, effort, template, refused });
     }
     let k = s.credential(&t.provider, t.key.as_deref()).ok_or_else(|| {
@@ -714,7 +795,7 @@ fn resolve_target(s: &AppState, t: &TargetBody) -> Result<Resolved, ApiError> {
             },
         )
     })?;
-    let target = providers::Target { provider: t.provider.clone(), model, api_key: k.key, base_url: k.base_url, extra };
+    let target = providers::Target { provider: t.provider.clone(), model, api_key: k.key, base_url: k.base_url, extra, headers };
     Ok(Resolved { target, key_name: Some(k.name), effort, template, refused })
 }
 
@@ -792,6 +873,8 @@ async fn create_runs(State(s): State<AppState>, Json(b): Json<CreateRuns>) -> Ap
             "effort": effort,
             "template": template,
             "extra": target.extra,
+            // As typed: a ${NAME} reference is recorded as the reference, never as what it stood for.
+            "headers": providers::headers_shown(&target.headers),
         });
         // The run keeps its own copy of the resolved tests, so later dataset edits cannot change what it means.
         let slim: Vec<Value> = tests.clone();
@@ -953,6 +1036,19 @@ async fn delete_run(State(s): State<AppState>, Path(id): Path<String>) -> Json<V
 /// One row per test, one cell per run, with every trial in the cell.
 /// `?group=<id>` selects the runs that were started together; `?runs=a,b` picks any runs.
 async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let (runs, rows) = load_comparison(&s, &q)?;
+    Ok(Json(json!({ "runs": runs, "rows": rows })))
+}
+
+/// The comparison of the same runs, worked out: coverage, scorecard, head to head, curves over the run, breakdowns
+/// and limit ladders. `?basis=all|answered|passed` picks the tests that count; the default compares like for like
+/// whenever the runs did not all answer the same tests. See overview.rs.
+async fn overview(State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let (runs, rows) = load_comparison(&s, &q)?;
+    Ok(Json(overview::build(&runs, &rows, q.get("basis").map_or("auto", String::as_str))))
+}
+
+fn load_comparison(s: &AppState, q: &HashMap<String, String>) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
     let db = s.db.lock().unwrap();
     let mut ids: Vec<String> = q.get("runs").map(|r| r.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
     if let Some(g) = q.get("group") {
@@ -977,20 +1073,30 @@ async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, Stri
                         "family": t["family"], "variant": t["variant"], "kind": t["kind"],
                         "probe": t.get("probe"), "tags": t.get("tags").cloned().unwrap_or(json!([])),
                         "expected_outcome": t.pointer("/grading/expected_outcome").cloned().unwrap_or(json!("pass")),
-                        "cells": {}, "hashes": {} })
+                        "cells": {}, "planned": {}, "hashes": {} })
             });
+            // How many trials this run gives the test, so a cell can show the ones still to come.
+            let cap = run.pointer("/config/settings/trials").and_then(Value::as_u64).unwrap_or(1).max(1);
+            row["planned"][id] = json!(t.get("trials").and_then(Value::as_u64).map_or(cap, |x| x.min(cap)));
             row["hashes"][id] = json!(format!("{}:{}", t["gen_hash"].as_str().unwrap_or(""), t["grade_hash"].as_str().unwrap_or("")));
         }
         let mut st = db
-            .prepare("SELECT id, test_id, trial, outcome, success, latency_ms, cold FROM results WHERE run_id=?1 ORDER BY trial")
+            .prepare("SELECT id, test_id, trial, outcome, success, latency_ms, cold, input_tokens, output_tokens, created_at FROM results WHERE run_id=?1 ORDER BY trial")
             .unwrap();
-        let res = st
+        let res: Vec<_> = st
             .query_map([id], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?,
-                    r.get::<_, bool>(4)?, r.get::<_, i64>(5)?, r.get::<_, bool>(6)?))
+                    r.get::<_, bool>(4)?, r.get::<_, i64>(5)?, r.get::<_, bool>(6)?,
+                    r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?))
             })
-            .unwrap();
-        for (rid, tid, trial, outcome, ok, lat, cold) in res.flatten() {
+            .unwrap()
+            .flatten()
+            .collect();
+        // When each call finished, in milliseconds since the run started: the time axis of the overview charts.
+        let millis = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp_millis());
+        let origin = run["started_at"].as_str().and_then(millis).or_else(|| res.iter().filter_map(|r| r.9.as_deref().and_then(millis)).min());
+        for (rid, tid, trial, outcome, ok, lat, cold, tin, tout, created) in res {
+            let at = created.as_deref().and_then(millis).zip(origin).map(|(c, o)| (c - o).max(0));
             if let Some(row) = rows.get_mut(&tid) {
                 let cell = &mut row["cells"][id];
                 if cell.is_null() {
@@ -1001,7 +1107,8 @@ async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, Stri
                 let n = cell["outcomes"][&outcome].as_i64().unwrap_or(0);
                 cell["outcomes"][&outcome] = json!(n + 1);
                 cell["trials"].as_array_mut().unwrap().push(
-                    json!({ "id": rid, "trial": trial, "outcome": outcome, "success": ok, "latency_ms": lat, "cold": cold }),
+                    json!({ "id": rid, "trial": trial, "outcome": outcome, "success": ok, "latency_ms": lat, "cold": cold,
+                            "in": tin, "out": tout, "at": at }),
                 );
             }
         }
@@ -1013,9 +1120,12 @@ async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, Stri
             row["hashes"].as_object().into_iter().flatten().filter_map(|(_, h)| h.as_str().map(String::from)).collect();
         row["comparable"] = json!(hashes.len() <= 1 && row["hashes"].as_object().map_or(0, |h| h.len()) == ids.len());
         row.as_object_mut().unwrap().remove("hashes");
+        // Whether the test belongs to a like-for-like comparison of these runs.
+        row["answered_by_all"] = json!(overview::in_basis(row, &ids, "answered"));
+        row["passed_by_all"] = json!(overview::in_basis(row, &ids, "passed"));
     }
     list.sort_by(|a, b| (a["dataset"].as_str(), a["local_id"].as_str()).cmp(&(b["dataset"].as_str(), b["local_id"].as_str())));
-    Ok(Json(json!({ "runs": runs, "rows": list })))
+    Ok((runs, list))
 }
 
 /// --db, then $STROUT_DB, then one file in the home directory so the server and the CLI agree from any folder.
@@ -1057,6 +1167,7 @@ async fn serve(state: AppState, addr: Option<String>, db: &str) {
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/providers", get(list_providers))
         .route("/providers/:id/keys", post(add_key))
+        .route("/providers/:id/headers", put(set_provider_headers))
         .route("/keys/:id", delete(remove_key))
         .route("/keys/:id/models", get(key_models))
         .route("/catalog", get(get_catalog))
@@ -1071,6 +1182,7 @@ async fn serve(state: AppState, addr: Option<String>, db: &str) {
         .route("/runs/:id/cancel", post(cancel_run))
         .route("/results/:id", get(get_result))
         .route("/compare", get(compare))
+        .route("/overview", get(overview))
         .with_state(state);
 
     // The built UI lives next to the source it was compiled from, so `serve` works from any folder.

@@ -124,6 +124,96 @@ function Keys({ p, reload }: { p: any; reload: () => void }) {
   );
 }
 
+// ---------------------------------------------------------------------------- headers
+
+/** "Name: value" lines to an object, and back. Used where a template carries headers. */
+const parseHeaders = (text: string) => {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const at = line.indexOf(":");
+    if (at < 1) return { error: `"${line}" must look like Name: value.` };
+    out[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return { headers: out };
+};
+const headerLines = (h: Record<string, string> | undefined) => Object.entries(h ?? {}).map(([n, v]) => `${n}: ${v}`).join("\n");
+
+/** HTTP headers the backend adds to every request it sends to this provider. */
+function Headers({ p, reload }: { p: any; reload: () => void }) {
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const list: { name: string; value: string; unset: string[] }[] = p.headers ?? [];
+
+  const save = async (next: { name: string; value: string }[]) => {
+    setError(null);
+    try {
+      await api.put(`/providers/${p.id}/headers`, { headers: next.map((h) => ({ name: h.name, value: h.value })) });
+      setName("");
+      setValue("");
+      reload();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  const add = () => save([...list.filter((h) => h.name.toLowerCase() !== name.trim().toLowerCase()), { name, value }]);
+
+  return (
+    <section className="row">
+      <div className="row-label">
+        <h2>Request headers</h2>
+        <p>Extra HTTP headers sent with every request to this provider: evaluation calls, judge calls and key tests.</p>
+      </div>
+      <div className="row-body">
+        {list.length > 0 && (
+          <ul className="key-list">
+            {list.map((h) => (
+              <li key={h.name}>
+                <div className="key-line">
+                  <b className="mono nowrap">{h.name}</b>
+                  <span className="mono dim key-url">{h.value}</span>
+                  <span className="grow" />
+                  <button className="btn quiet tiny" onClick={() => save(list.filter((x) => x.name !== h.name))}>Remove</button>
+                </div>
+                {h.unset.length > 0 && (
+                  <small className="dim">
+                    {h.unset.join(", ")} is not set in the backend's environment. Runs for this provider are refused until it is.
+                  </small>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="key-form">
+          <h3>{list.length ? "Add another header" : "Add a header"}</h3>
+          <div className="key-fields">
+            <label className="field">
+              <span>Name</span>
+              <input className="input mono" spellCheck={false} placeholder={p.id === "anthropic" ? "anthropic-beta" : "OpenAI-Project"} value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Value</span>
+              <input className="input mono" spellCheck={false} placeholder="value, or ${ENV_NAME} for a secret" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && name.trim() && value.trim() && add()} />
+            </label>
+          </div>
+          <div className="inline">
+            <button className="btn primary" disabled={!name.trim() || !value.trim()} onClick={add}>
+              Save header
+            </button>
+          </div>
+          {error && <Notice>{error}</Notice>}
+          <small className="dim prose">
+            Values are saved in the database as typed and shown with each run, so do not type a secret here. Write{" "}
+            <span className="mono">{"${ENV_NAME}"}</span> instead: the backend fills it in from its environment when it sends a request and never saves it.
+            A header set here replaces a default of the same name{p.id === "anthropic" ? <>, such as <span className="mono">anthropic-version</span></> : ""}. The
+            headers that carry the API key cannot be replaced. A request template can add headers for single runs.
+          </small>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // ----------------------------------------------------------------------------- models
 
 function Models({ pid, entry, checked, reload }: { pid: string; entry: any; checked: string; reload: () => void }) {
@@ -223,7 +313,7 @@ function Models({ pid, entry, checked, reload }: { pid: string; entry: any; chec
 // -------------------------------------------------------------------------- templates
 
 function Templates({ pid, models, templates, reload }: { pid: string; models: any[]; templates: any[]; reload: () => void }) {
-  const blank = { id: "", name: "", params: "", models: [] as string[] };
+  const blank = { id: "", name: "", params: "", headers: "", models: [] as string[] };
   const [form, setForm] = useState(blank);
   const [error, setError] = useState<string | null>(null);
   const mine = templates.filter((t) => t.provider === pid);
@@ -239,9 +329,11 @@ function Templates({ pid, models, templates, reload }: { pid: string; models: an
     }
   }
 
+  const heads = parseHeaders(form.headers);
+
   const save = async () => {
     setError(null);
-    const body = { provider: pid, name: form.name, params: parsed ?? {}, models: form.models };
+    const body = { provider: pid, name: form.name, params: parsed ?? {}, headers: heads.headers ?? {}, models: form.models };
     try {
       if (form.id) await api.put(`/templates/${form.id}`, body);
       else await api.post("/templates", body);
@@ -257,7 +349,7 @@ function Templates({ pid, models, templates, reload }: { pid: string; models: an
     <section className="row">
       <div className="row-label">
         <h2>Request templates</h2>
-        <p>Named sets of request parameters that several models can share. Reasoning effort is chosen separately, per model, when you start an evaluation.</p>
+        <p>Named sets of request parameters and headers that several models can share. Reasoning effort is chosen separately, per model, when you start an evaluation.</p>
       </div>
       <div className="row-body">
         {mine.length > 0 && (
@@ -266,10 +358,13 @@ function Templates({ pid, models, templates, reload }: { pid: string; models: an
               <li key={t.id}>
                 <div className="key-line">
                   <b>{t.name}</b>
-                  <span className="mono dim key-url">{JSON.stringify(t.params)}</span>
+                  <span className="mono dim key-url">
+                    {JSON.stringify(t.params)}
+                    {Object.keys(t.headers ?? {}).length > 0 && `  headers: ${headerLines(t.headers).replace(/\n/g, "; ")}`}
+                  </span>
                   <span className="grow" />
                   <span className="dim">{t.models.length === 0 ? "all models" : t.models.join(", ")}</span>
-                  <button className="btn quiet tiny" onClick={() => setForm({ id: t.id, name: t.name, params: JSON.stringify(t.params), models: t.models })}>Edit</button>
+                  <button className="btn quiet tiny" onClick={() => setForm({ id: t.id, name: t.name, params: JSON.stringify(t.params), headers: headerLines(t.headers), models: t.models })}>Edit</button>
                   <button className="btn quiet tiny" onClick={() => api.del(`/templates/${t.id}`).then(reload)}>Delete</button>
                 </div>
               </li>
@@ -290,6 +385,13 @@ function Templates({ pid, models, templates, reload }: { pid: string; models: an
                 {parseError ?? "JSON in the provider's own format, merged into every request. It wins over what a test sets, and is never dropped."}
               </small>
             </label>
+            <label className="field span-all">
+              <span>Headers</span>
+              <textarea className="input mono" rows={2} spellCheck={false} placeholder={pid === "anthropic" ? "anthropic-beta: some-flag-2026-01-01" : "OpenAI-Beta: some-flag"} value={form.headers} onChange={(e) => setForm({ ...form, headers: e.target.value })} />
+              <small className={heads.error ? "err" : ""}>
+                {heads.error ?? "Optional. One per line, as Name: value. Sent only by runs that use this template, and replaces a provider header of the same name."}
+              </small>
+            </label>
             <div className="field span-all">
               <span>Offer for</span>
               <div className="narrow-row">
@@ -303,7 +405,7 @@ function Templates({ pid, models, templates, reload }: { pid: string; models: an
             </div>
           </div>
           <div className="inline">
-            <button className="btn primary" disabled={!form.name.trim() || !!parseError} onClick={save}>
+            <button className="btn primary" disabled={!form.name.trim() || !!parseError || !!heads.error} onClick={save}>
               {form.id ? "Save changes" : "Save template"}
             </button>
             {form.id && <button className="btn quiet" onClick={() => setForm(blank)}>Cancel</button>}
@@ -341,6 +443,7 @@ export function Providers() {
       {error && <Notice>{error}</Notice>}
       <div className="form solo">
         {p && !p.mock && <Keys key={pid} p={p} reload={load} />}
+        {p && !p.mock && <Headers key={`h-${pid}`} p={p} reload={load} />}
         {p?.mock && (
           <section className="row">
             <div className="row-label">

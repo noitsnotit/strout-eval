@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { api, compact, isActive, ms, OUTCOMES, OUTCOME_LABEL, pct } from "../api";
-import { Dot, keyMatters, navigate, Notice, RunName, Segmented, Status, Strip, Toggle, usePolling } from "../ui";
+import { Dot, keyMatters, navigate, Notice, RunName, Segmented, Status, Strip, Tabs, Toggle, usePolling } from "../ui";
+import { Basis, BASIS_LABEL, Filters, inBasis, Overview } from "./Overview";
 import { Inspector } from "./RunDetail";
 
 type Cell = { n: number; success: number; outcomes: Record<string, number>; trials: any[] };
@@ -8,13 +9,19 @@ type Cell = { n: number; success: number; outcomes: Record<string, number>; tria
 const rate = (c?: Cell) => (c && c.n ? c.success / c.n : null);
 
 /**
- * The evaluation view: tests down the side, models across the top, every trial a dot.
+ * One evaluation, in two views.
+ * Overview: how the runs compare. Tests: tests down the side, runs across the top, every trial a square.
  * Used for a batch of runs started together (`group`) and for any hand-picked runs (`runs`).
  */
-export function Matrix({ group, runs: runIds, selected }: { group?: string; runs?: string[]; selected: string | null }) {
+export function Matrix({ group, runs: runIds, selected, view }: { group?: string; runs?: string[]; selected: string | null; view?: string | null }) {
   const query = group ? `group=${group}` : `runs=${(runIds ?? []).join(",")}`;
-  const base = group ? `/eval/${group}` : `/compare?runs=${(runIds ?? []).join(",")}`;
-  const open = (id: number | null) => navigate(id === null ? base : `${base}${base.includes("?") ? "&" : "?"}r=${id}`);
+  const link = (p: { view?: string; r?: number | null } = {}) => {
+    const qs = [group ? "" : query, p.view ? `view=${p.view}` : "", p.r !== undefined && p.r !== null ? `r=${p.r}` : ""].filter(Boolean).join("&");
+    return `${group ? `/eval/${group}` : "/compare"}${qs ? `?${qs}` : ""}`;
+  };
+  // An open trial belongs to the Tests view, whatever the address says.
+  const tab = view === "tests" || selected ? "tests" : "overview";
+  const open = (id: number | null) => navigate(link({ view: "tests", r: id }));
 
   const { data, error, reload } = usePolling<any>(
     () => api.get(`/compare?${query}`),
@@ -26,6 +33,18 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
   const [diffOnly, setDiffOnly] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [dataset, setDataset] = useState("all");
+  const [basis, setBasis] = useState<Basis>("all");
+  /** Open the Tests view on the tests behind a figure of the overview. */
+  const show = (f: Filters) => {
+    setQ(f.q ?? "");
+    setKind(f.kind ?? "all");
+    setDataset(f.dataset ?? "all");
+    setDiffOnly(!!f.diffOnly);
+    setBasis(f.basis ?? "all");
+    setOutcome(null);
+    navigate(link({ view: "tests" }));
+    window.scrollTo(0, 0);
+  };
 
   const runs: any[] = data?.runs ?? [];
   const all: any[] = data?.rows ?? [];
@@ -43,6 +62,7 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
     const totals: Record<string, number> = {};
     for (const r of runs) for (const [o, n] of Object.entries(r.summary.outcomes as Record<string, number>)) totals[o] = (totals[o] ?? 0) + n;
     const rows = all
+      .filter((r) => inBasis(r, basis))
       .filter((r) => dataset === "all" || r.dataset === dataset)
       .filter((r) => kind === "all" || r.kind === kind)
       .filter((r) => !diffOnly || differs(r))
@@ -57,7 +77,7 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
       datasetNames: [...new Set(all.map((r) => r.dataset))] as string[],
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, q, kind, diffOnly, outcome, dataset]);
+  }, [data, q, kind, diffOnly, outcome, dataset, basis]);
 
   // Which cell holds the selected trial?
   let sel: { run: any; trials: any[]; testId: string } | null = null;
@@ -128,6 +148,12 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
       </div>
       {runs.some((r) => r.provider === "mock") && <Notice kind="info">Mock runs call no API. Their outputs are fabricated and say nothing about real models.</Notice>}
 
+      <Tabs tabs={["Overview", "Tests"]} value={tab === "tests" ? "Tests" : "Overview"} onChange={(t) => navigate(link({ view: t === "Tests" ? "tests" : undefined }))} />
+
+      {tab === "overview" ? (
+        <Overview query={query} runs={runs} show={show} />
+      ) : (
+      <>
       <div className="bar">
         <input className="input search" placeholder="Filter tests by id or tag" aria-label="Filter tests" value={q} onChange={(e) => setQ(e.target.value)} />
         {grouped && (
@@ -135,6 +161,14 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
         )}
         {kinds.length > 1 && (
           <Segmented label="Kind" value={kind} onChange={setKind} options={[{ value: "all", label: "All" }, ...kinds.map((k) => ({ value: k, label: k }))]} />
+        )}
+        {runs.length > 1 && (
+          <Segmented
+            label="Which tests to list"
+            value={basis}
+            onChange={setBasis}
+            options={(["all", "answered", "passed"] as Basis[]).map((b) => ({ value: b, label: <>{BASIS_LABEL[b]}<b>{all.filter((r) => inBasis(r, b)).length}</b></> }))}
+          />
         )}
         {runs.length > 1 && (
           <Toggle on={diffOnly} onClick={() => setDiffOnly(!diffOnly)}>
@@ -153,11 +187,10 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
       </div>
 
       <table className="matrix" style={{ ["--cols" as any]: runs.length }}>
-        {/* The header is five table rows, not one tall cell per run, so every line stays level across runs
-            however much one of them has to say. */}
+        {/* Three header rows, not one tall cell per run, so every line stays level across runs. */}
         <thead>
           <tr className="h-name">
-            <th className="c-test" rowSpan={5}>
+            <th className="c-test" rowSpan={3}>
               <span className="dim">{rows.length === all.length ? `${all.length} tests` : `${rows.length} of ${all.length} tests`}</span>
             </th>
             {runs.map((r) => (
@@ -176,14 +209,8 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
                 <div className="rh-big">
                   <b>{pct(r.summary.success_rate)}</b>
                   <span>success</span>
+                  <Strip outcomes={r.summary.outcomes} total={r.total} />
                 </div>
-              </th>
-            ))}
-          </tr>
-          <tr className="h-strip">
-            {runs.map((r) => (
-              <th key={r.id} className="c-run">
-                <Strip outcomes={r.summary.outcomes} total={r.total} />
               </th>
             ))}
           </tr>
@@ -195,31 +222,28 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
                   <dl className="rh-facts">
                     <div><dt>Accepted</dt><dd>{pct(s.acceptance_rate)}</dd></div>
                     <div><dt>Conformant</dt><dd>{pct(s.conformance_rate)}</dd></div>
-                    <div><dt>Warm p50</dt><dd>{ms(s.latency_warm_p50)}</dd></div>
-                    <div><dt>Cold p50</dt><dd>{ms(s.latency_cold_p50)}</dd></div>
-                    <div><dt>Tokens</dt><dd>{compact(s.input_tokens + s.output_tokens)}</dd></div>
+                    <div title="Median latency of repeat calls, and of the first call with each schema."><dt>p50 warm / cold</dt><dd>{ms(s.latency_warm_p50)} / {ms(s.latency_cold_p50)}</dd></div>
                   </dl>
+                  <div className="rh-notes">
+                    {r.config?.extra && (
+                      <span className="mono" title={`Request parameters added to every call: ${JSON.stringify(r.config.extra)}`}>
+                        {JSON.stringify(r.config.extra)}
+                      </span>
+                    )}
+                    {r.config?.headers && (
+                      <span className="mono" title={`Headers added to every request: ${Object.entries(r.config.headers).map(([n, v]) => `${n}: ${v}`).join(", ")}`}>
+                        {Object.entries(r.config.headers).map(([n, v]) => `${n}: ${v}`).join(", ")}
+                      </span>
+                    )}
+                    {r.summary.dropped_params?.length > 0 && (
+                      <span title="A test or setting asked for this parameter, but the model refuses it, so it was left out.">
+                        {r.summary.dropped_params.join(", ")} not sent: refused by this model
+                      </span>
+                    )}
+                  </div>
                 </th>
               );
             })}
-          </tr>
-          <tr className="h-notes">
-            {runs.map((r) => (
-              <th key={r.id} className="c-run">
-                <div className="rh-notes">
-                  {r.config?.extra && (
-                    <span className="mono" title={`Request parameters added to every call: ${JSON.stringify(r.config.extra)}`}>
-                      {JSON.stringify(r.config.extra)}
-                    </span>
-                  )}
-                  {r.summary.dropped_params?.length > 0 && (
-                    <span title="A test or setting asked for this parameter, but the model refuses it, so it was left out.">
-                      {r.summary.dropped_params.join(", ")} not sent: refused by this model
-                    </span>
-                  )}
-                </div>
-              </th>
-            ))}
           </tr>
         </thead>
         <tbody>
@@ -232,7 +256,7 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
             return (
               <Fragment key={row.test_id}>
                 {dsHead && (
-                  <tr className="ds">
+                  <tr className="dsrow">
                     <td className="c-test">
                       <div className="tcell">
                         <b>{row.dataset}</b>
@@ -291,7 +315,19 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
                   </td>
                   {runs.map((r) => {
                     const cell: Cell | undefined = row.cells[r.id];
-                    if (!cell) return <td key={r.id}><span className="dim">{isActive(r.status) ? "waiting" : "–"}</span></td>;
+                    const planned: number = row.planned?.[r.id] ?? cell?.n ?? 0;
+                    // Trials that have not come back yet: still to run while the run is live, never run if it was cancelled.
+                    const todo = Array.from({ length: Math.max(0, planned - (cell?.n ?? 0)) }, (_, k) => <i key={`todo${k}`} className="d todo" />);
+                    if (!cell) {
+                      return (
+                        <td key={r.id}>
+                          <span className="cell idle">
+                            <span className="dots">{todo}</span>
+                            <span className="cell-label">{isActive(r.status) ? "" : "not run"}</span>
+                          </span>
+                        </td>
+                      );
+                    }
                     const isSel = sel?.run.id === r.id && sel?.testId === row.test_id;
                     const first = cell.trials.find((t) => !t.success) ?? cell.trials[0];
                     const mixed = new Set(cell.trials.map((t) => t.outcome)).size > 1;
@@ -302,9 +338,12 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
                             {cell.trials.map((t) => (
                               <Dot key={t.id} outcome={t.outcome} title={`Trial ${t.trial + 1}: ${OUTCOME_LABEL[t.outcome]}, ${ms(t.latency_ms)}`} />
                             ))}
+                            {todo}
                           </span>
-                          <b className={cell.success === cell.n ? "" : "off"}>{cell.success}/{cell.n}</b>
-                          <span className="cell-label">{mixed ? "mixed" : OUTCOME_LABEL[cell.trials[0].outcome]}</span>
+                          <span className={`cell-label${cell.success === cell.n ? "" : " off"}`}>
+                            {OUTCOME_LABEL[first.outcome]}
+                            {mixed && <small>{cell.success} of {cell.n} succeeded</small>}
+                          </span>
                           <span className="cell-ms">{ms(cell.trials.reduce((a, t) => a + t.latency_ms, 0) / cell.n)}</span>
                         </button>
                       </td>
@@ -321,8 +360,10 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
           )}
         </tbody>
       </table>
+      </>
+      )}
 
-      {selected && sel && <Inspector resultId={selected} trials={sel.trials} run={sel.run} onSelect={open} onClose={() => open(null)} />}
+      {selected && sel && <Inspector resultId={selected} trials={sel.trials} run={sel.run} onSelect={open} onClose={() => navigate(link({ view: "tests" }))} />}
     </div>
   );
 }

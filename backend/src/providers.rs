@@ -70,6 +70,97 @@ pub struct Target {
     pub api_key: String,
     pub base_url: Option<String>,
     pub extra: Option<Value>,
+    /// Extra HTTP headers for every request: set for the provider, then by the run's template.
+    pub headers: Vec<Header>,
+}
+
+/// One custom request header. `shown` is what the user typed and is what gets stored and displayed.
+/// `value` is what is sent: the same text with every `${NAME}` replaced from the environment, so a secret can be
+/// referenced without ever being written down.
+#[derive(Clone, Debug)]
+pub struct Header {
+    pub name: String,
+    pub shown: String,
+    pub value: String,
+}
+
+/// Headers the runner owns. The first two carry the API key; the rest describe the body it builds.
+const RESERVED_HEADERS: [&str; 6] = ["authorization", "x-api-key", "content-type", "content-length", "host", "transfer-encoding"];
+
+/// The environment variables a header value refers to that are not set where this process runs.
+pub fn missing_env(shown: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = shown;
+    while let Some(start) = rest.find("${") {
+        let Some(len) = rest[start..].find('}') else { break };
+        let var = &rest[start + 2..start + len];
+        if std::env::var(var).is_err() && !out.iter().any(|o| o == var) {
+            out.push(var.to_string());
+        }
+        rest = &rest[start + len + 1..];
+    }
+    out
+}
+
+/// Checks a header as typed and fills in its `${NAME}` references. Errors are written for the person who typed it.
+/// `sending` is false when a header is only being saved: the database is shared by processes with different
+/// environments, so a reference that cannot be filled in here is not an error until a request needs it.
+pub fn header(name: &str, shown: &str, sending: bool) -> Result<Header, String> {
+    let name = name.trim();
+    let shown = shown.trim();
+    if name.is_empty() {
+        return Err("A header needs a name.".into());
+    }
+    if reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err() {
+        return Err(format!("'{name}' is not a valid header name. Use letters, digits and hyphens."));
+    }
+    if RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+        return Err(format!("'{name}' is set by strout-eval itself and cannot be replaced. API keys belong under API keys."));
+    }
+    if shown.is_empty() {
+        return Err(format!("Header '{name}' needs a value."));
+    }
+    let mut value = String::new();
+    let mut rest = shown;
+    while let Some(start) = rest.find("${") {
+        let Some(len) = rest[start..].find('}') else { break };
+        let var = &rest[start + 2..start + len];
+        value.push_str(&rest[..start]);
+        match std::env::var(var) {
+            Ok(v) => value.push_str(v.trim()),
+            Err(_) if sending => return Err(format!("Header '{name}' refers to ${{{var}}}, but {var} is not set in the environment of this process. Set it and start again.")),
+            Err(_) => value.push_str("unset"),
+        }
+        rest = &rest[start + len + 1..];
+    }
+    value.push_str(rest);
+    if reqwest::header::HeaderValue::from_str(&value).is_err() {
+        return Err(format!("The value of header '{name}' has characters HTTP does not allow. Use plain ASCII without line breaks."));
+    }
+    Ok(Header { name: name.to_string(), shown: shown.to_string(), value })
+}
+
+/// Later headers replace earlier ones of the same name, whatever the case.
+pub fn merge_headers(base: Vec<Header>, over: Vec<Header>) -> Vec<Header> {
+    let mut out: Vec<Header> = base.into_iter().filter(|b| !over.iter().any(|o| o.name.eq_ignore_ascii_case(&b.name))).collect();
+    out.extend(over);
+    out
+}
+
+/// What was typed, by name: safe to store and to show.
+pub fn headers_shown(headers: &[Header]) -> Option<Value> {
+    (!headers.is_empty()).then(|| Value::Object(headers.iter().map(|h| (h.name.clone(), json!(h.shown))).collect()))
+}
+
+/// Adds the custom headers to a request. A custom header replaces a default of the same name, such as anthropic-version.
+fn with_headers(req: reqwest::RequestBuilder, headers: &[Header]) -> reqwest::RequestBuilder {
+    let mut map = reqwest::header::HeaderMap::new();
+    for h in headers {
+        if let (Ok(n), Ok(v)) = (reqwest::header::HeaderName::from_bytes(h.name.as_bytes()), reqwest::header::HeaderValue::from_str(&h.value)) {
+            map.insert(n, v);
+        }
+    }
+    req.headers(map)
 }
 
 pub fn default_base(provider: &str) -> &'static str {
@@ -366,6 +457,7 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
         let req = http.post(format!("{base}/v1/responses")).bearer_auth(&target.api_key);
         (format!("{base}/v1/responses"), body, req)
     };
+    let req = with_headers(req, &target.headers);
     let mut n = Normalized {
         class: Class::ApiError,
         http_status: 0,
@@ -377,8 +469,12 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
         latency_ms: 0,
         retry_after_s: None,
         unsupported_param: None,
-        // The key travels in a header and is never part of what gets stored.
-        request: json!({ "url": url, "body": body }),
+        // The key travels in a header and is never part of what gets stored. Custom headers are stored as typed,
+        // with ${NAME} references left as references.
+        request: match headers_shown(&target.headers) {
+            Some(h) => json!({ "url": url, "headers": h, "body": body }),
+            None => json!({ "url": url, "body": body }),
+        },
         response: Value::Null,
     };
     let started = Instant::now();
@@ -417,7 +513,7 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
 }
 
 /// List model ids the key can use.
-pub async fn list_models(http: &reqwest::Client, provider: &str, key: &str, base_url: Option<&str>) -> Result<Vec<String>, String> {
+pub async fn list_models(http: &reqwest::Client, provider: &str, key: &str, base_url: Option<&str>, headers: &[Header]) -> Result<Vec<String>, String> {
     let base = base_url.unwrap_or(default_base(provider)).trim_end_matches('/').to_string();
     let req = if provider == "anthropic" {
         http.get(format!("{base}/v1/models?limit=1000"))
@@ -426,6 +522,7 @@ pub async fn list_models(http: &reqwest::Client, provider: &str, key: &str, base
     } else {
         http.get(format!("{base}/v1/models")).bearer_auth(key)
     };
+    let req = with_headers(req, headers);
     let resp = req.timeout(Duration::from_secs(20)).send().await.map_err(|e| format!("network error: {e}"))?;
     let status = resp.status();
     let body: Value = resp.json().await.map_err(|e| format!("unreadable response: {e}"))?;

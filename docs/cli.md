@@ -31,8 +31,11 @@ Without installing, `cargo run --release -- <command>` from `backend/` does the 
 | `strout-eval models enable\|disable PROVIDER MODEL` | Switch a model on or off for the model picker |
 | `strout-eval models add PROVIDER MODEL` | Add a model id that is not in the catalog |
 | `strout-eval templates` | List request templates |
-| `strout-eval templates add -p PROVIDER -n NAME --params JSON [-m MODEL]...` | Add a template |
+| `strout-eval templates add -p PROVIDER -n NAME [--params JSON] [-H 'Name: value']... [-m MODEL]...` | Add a template: request parameters, headers, or both |
 | `strout-eval templates remove ID` | Remove a template |
+| `strout-eval headers` | List the custom HTTP headers of each provider |
+| `strout-eval headers set PROVIDER NAME VALUE` | Send a header with every request to a provider |
+| `strout-eval headers remove PROVIDER NAME` | Stop sending it |
 | `strout-eval datasets` | List datasets |
 | `strout-eval datasets show DATASET` | A dataset's tests |
 | `strout-eval datasets add FILE` | Validate a YAML or JSON dataset and save it |
@@ -40,6 +43,7 @@ Without installing, `cargo run --release -- <command>` from `backend/` does the 
 | `strout-eval run -d DATASET... -m SPEC...` | Run an evaluation and wait for it |
 | `strout-eval evals` | List evaluations, newest first |
 | `strout-eval show ID [--full]` | One evaluation: runs, per-test results, failures |
+| `strout-eval compare ID... [--basis B] [--by GROUPING]` | Which run is better: coverage, results, latency, tokens, head to head, limits |
 | `strout-eval result RESULT_ID [--part P]` | One trial in detail |
 | `strout-eval delete ID` | Delete an evaluation or a single run |
 
@@ -125,6 +129,62 @@ new requests, waits for those in flight, and still prints the results so far.
   every dataset in the evaluation, comma-separated.
 - `trial` is zero-based in JSON and one-based in tables.
 - `show ID --full` adds `each` under every result: the individual trials with their result ids, outcomes and latency.
+
+## Comparing runs
+
+```sh
+strout-eval compare grp_XXXX                    # the runs of one evaluation
+strout-eval compare run_AAAA run_BBBB           # any runs, also from different evaluations
+strout-eval compare grp_XXXX --by feature       # plus success and coverage per feature tag
+strout-eval compare grp_XXXX --basis all --json
+```
+
+`--basis` decides which tests count for results, latency and tokens:
+
+| Basis | Counts | Use it for |
+|---|---|---|
+| `all` | Every test each run was given | The raw totals. Unfair for speed when one run was refused schemas another answered: it never timed them |
+| `answered` | Tests where every run got an answer from the model | Comparing like for like |
+| `passed` | Tests every run passed on every trial | Speed and tokens at equal quality |
+| `auto` (default) | `answered` when the runs did not all answer the same tests, else `all` | |
+
+Coverage (tests answered, schemas rejected, limits) always counts every test, whatever the basis.
+
+With `--json` the command prints what the Overview tab of the web UI draws:
+
+- `basis`, and `counts` of tests under each basis.
+- `coverage[]`, one per run: `tests`, `answered`, `answered_share`, `rejected`, `only` (answered by this run alone).
+- `stats[]`, one per run, over the basis: `success`, `conformant`, `clean` of `tests` passing every trial, latency
+  `p50` `p90` `p99` `cold_p50` `warm_p50` in ms over answered calls, tokens per answered call
+  (`output_per_call`, `output_p50` `output_p90` `output_p99`, and the same for `input`), `tokens`, `outcomes`, `run_ms`.
+- `pairs[]`: for runs `a` and `b` (indexes into `runs`), tests where `a_better` / `b_better` / `both_pass` /
+  `both_fail` / `mixed`, the two-sided sign test `p_value` of that split, tests where `a_faster` / `b_faster` by
+  median latency, and `latency_ratio`, the median over tests of a's latency divided by b's.
+- `time`: the run cut into `n` equal windows of elapsed time, with `calls`, `answered`, `p50` `p90` `p99` and token
+  sums per window and run. Time counts from each run's own start.
+- `breakdown.success` and `breakdown.coverage`, each by `dataset`, `kind` and tag family: `rates[]` per run, the
+  `gap` between best and worst, widest gap first.
+- `limits[]`: per limit, the `rungs` tried and per run the `best` value that passed every trial and the outcome of
+  each rung.
+
+Percentiles are nearest-rank. A window of the timeline holds few calls, so its p99 is close to its slowest call.
+
+## Custom headers
+
+```sh
+strout-eval headers set anthropic anthropic-version 2026-10-21
+strout-eval headers set openai X-Gateway-Token '${GATEWAY_TOKEN}'      # read from the environment when sending
+strout-eval templates add -p anthropic -n beta -H 'anthropic-beta: some-flag'
+strout-eval run -d strout-example -m anthropic/claude-haiku-5-5 -m anthropic/claude-haiku-5-5@beta
+```
+
+A provider's headers go out with every request to it, including judge calls. A template's headers go out only with
+runs that use the template and replace a provider header of the same name; a custom header also replaces a default
+of the same name, such as `anthropic-version`. `Authorization`, `x-api-key` and the content headers cannot be set.
+
+Values are stored as typed and appear in each run's configuration and in the stored request of every call. For a
+secret, write `${NAME}`: it is filled in from the environment of the process that sends the request and is never
+stored. A run is refused before its first call if a name it needs is not set.
 
 ## Looking at one trial
 

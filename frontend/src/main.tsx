@@ -55,9 +55,9 @@ function App() {
 
   let page;
   if (parts[0] === "new") page = <NewRun />;
-  else if (parts[0] === "eval" && parts[1]) page = <Matrix key={parts[1]} group={parts[1]} selected={selected} />;
-  else if (parts[0] === "compare") page = <Matrix key={params.get("runs")} runs={(params.get("runs") ?? "").split(",").filter(Boolean)} selected={selected} />;
-  else if (parts[0] === "runs" && parts[1]) page = <Matrix key={parts[1]} runs={[parts[1]]} selected={selected} />;
+  else if (parts[0] === "eval" && parts[1]) page = <Matrix key={parts[1]} group={parts[1]} selected={selected} view={params.get("view")} />;
+  else if (parts[0] === "compare") page = <Matrix key={params.get("runs")} runs={(params.get("runs") ?? "").split(",").filter(Boolean)} selected={selected} view={params.get("view")} />;
+  else if (parts[0] === "runs" && parts[1]) page = <Matrix key={parts[1]} runs={[parts[1]]} selected={selected} view={params.get("view")} />;
   else if (parts[0] === "datasets") page = <Datasets id={parts[1]} />;
   else if (parts[0] === "providers") page = <Providers />;
   else page = <Runs />;

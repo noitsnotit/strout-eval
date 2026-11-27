@@ -88,9 +88,30 @@ shows up in the other. This is the easiest way for scripts and coding agents to 
 strout-eval datasets                                   # what can be run
 strout-eval run -d strout-spellings -m openai/gpt-6-luna -m anthropic/claude-haiku-5-5
 strout-eval show grp_XXXX --json                       # results, per test, with every failure
+strout-eval compare grp_XXXX                           # which run is better, measured on the same tests
 ```
 
 Full reference: [docs/cli.md](docs/cli.md). Notes for agents: [AGENTS.md](AGENTS.md).
+
+## Comparing runs fairly
+
+An evaluation opens on its **Overview**: a scorecard with one column per run, a head-to-head count, latency and
+token curves over the run, and tables that show where the runs part ways. The **Tests** tab lists every test with
+every trial.
+
+Two questions are kept apart, because mixing them gives wrong answers:
+
+- **Coverage** is what a provider would run at all: how many tests got an answer, how many schemas were refused, and
+  how far up each limit ladder a run got. It always counts every test.
+- **Results, latency and tokens** are only comparable on the same work. If one run is refused the hard schemas, it
+  only times the easy ones and looks fast. So when the runs did not all answer the same tests, the comparison counts
+  only the tests **every run answered**. You can switch to all tests, or to the tests every run passed (speed and
+  tokens at equal quality).
+
+Head to head compares the runs test by test: on how many tests each did better, with a sign test that says whether
+the split could be chance, and on how many each was faster.
+
+`strout-eval compare` prints the same figures, and `--json` returns everything the Overview draws.
 
 ## Good to know
 
@@ -106,8 +127,14 @@ providers' documentation, not measured, so edit it when models change. On the Pr
 and off and can add model ids that are not listed. Each reasoning effort you select for a model is its own run, so a
 model can be compared against itself.
 
-**Request templates** are named sets of extra request parameters that several models can share, for example
-`{"max_output_tokens": 25000}`.
+**Request templates** are named sets of extra request parameters and headers that several models can share, for
+example `{"max_output_tokens": 25000}`.
+
+**Custom headers.** On the Providers page (or with `strout-eval headers set`) you can add HTTP headers that go out
+with every request to a provider, such as `anthropic-beta` or `OpenAI-Project`. A template can add headers for
+single runs, which lets you run a model with and without a header in one evaluation. Header values are saved as
+typed and shown with each run, so do not type a secret: write `${ENV_NAME}` and the value is read from the
+backend's environment when a request is sent, and never saved. The headers that carry the API key cannot be replaced.
 
 **Temperature** is not sent unless a test or your run settings ask for it, because many current models reject it.
 If a model does reject it, the run drops it, tries again, and marks the run so you know.
@@ -160,8 +187,8 @@ judge model. The whole format is in [docs/dataset-spec.md](docs/dataset-spec.md)
 | `docs/` | The dataset format, the test suite, the command line |
 
 In the backend, `providers.rs` builds the requests for both APIs and reads their replies, `grader.rs` is the grading
-pipeline, `runner.rs` handles concurrency, rate limits and retries, `dataset.rs` loads and validates datasets, and
-`cli.rs` is the command line.
+pipeline, `runner.rs` handles concurrency, rate limits and retries, `dataset.rs` loads and validates datasets,
+`overview.rs` works out the comparison of runs, and `cli.rs` is the command line.
 
 ## Working on the code
 
@@ -175,8 +202,7 @@ and make up their replies. It is off otherwise, and its results say nothing abou
 - Datasets as a directory, a zip or JSONL files (single YAML or JSON files only for now).
 - Judge calibration runs, and overriding a judge's verdict by hand.
 - Re-grading stored replies without calling the model again.
-- Cost estimates and confidence intervals.
-- A report of the largest value accepted on each limit ladder.
+- Cost estimates, and confidence intervals on the rates.
 - A generator that derives the rewritten variants of a schema automatically (the ones in the suite are written by hand).
 
 The grading gaps the test suite ran into, such as checking key order or accepting more than one outcome for a test,

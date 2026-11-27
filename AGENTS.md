@@ -10,6 +10,7 @@ strout-eval datasets --json                     # datasets; `datasets show NAME`
 strout-eval datasets check FILE --json          # lint a dataset file and grade its own example answers, offline
 strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5 --json
 strout-eval show grp_XXXX --json                # runs, per-test results, failures (with result ids)
+strout-eval compare grp_XXXX --json             # which run is better: coverage, results, latency, tokens, head to head
 strout-eval result 23 --part verdict            # why one trial got its outcome
 ```
 
@@ -19,7 +20,12 @@ strout-eval result 23 --part verdict            # why one trial got its outcome
   `2` means a run was below `--fail-under`.
 - To check a command without spending tokens, set `STROUT_MOCK=1`: it adds `mock/mock-strong`, `mock/mock-weak` and
   `mock/mock-reasoning`, which call nothing and need no key. Their results say nothing about real models.
+- When comparing runs, read `compare`, not the per-run totals of `show`. It measures results, latency and tokens on
+  the tests every run answered (`--basis answered`, the default when the runs differ in what they answered) and
+  reports coverage separately over every test. A run that was refused the hard schemas looks fast on raw totals.
 - Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Do not print them or write them to files.
+- Custom HTTP headers: `strout-eval headers set PROVIDER NAME VALUE`, or `-H 'Name: value'` on a template. Put
+  secrets in the environment and refer to them as `${NAME}`; header values are stored as typed.
 - A real run spends the user's API credit: calls = tests x trials x runs. Check the count with a small `--trials`
   and `--kind`/`--tag` filter first.
 

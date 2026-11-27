@@ -1,109 +1,126 @@
-# strout-eval 数据集格式规范 v1.0
+# strout-eval dataset format, v1.0
 
-状态：草案 · 2026-11-26
-机器可读定义：[`spec/dataset.schema.json`](../spec/dataset.schema.json)
-完整示例：[`datasets/examples/minimal.yaml`](../datasets/examples/minimal.yaml)
+Status: draft, 2026-11-26
+Machine-readable definition: [`spec/dataset.schema.json`](../spec/dataset.schema.json)
+Complete example: [`datasets/examples/minimal.yaml`](../datasets/examples/minimal.yaml)
 
-## 1. 设计原则
+## 1. Design principles
 
-1. **Raw。** 测试里写的 schema 和 tool 定义原样发给 provider，runner 不做任何改写。"改写后的版本"是数据集里独立的测试（变体），用 `family` 串起来。
-2. **数据集描述"测什么、怎么判"。** 输入、schema、期望结果、judge 评分标准都在数据集里，随它一起版本化。**跑谁**（provider、model、API key、judge 用哪个模型、并发、RPS）属于 run 配置，不在数据集里。
-3. **纯数据。** v1 没有自定义代码评分器，数据集可以安全地上传和分享。
-4. **生成与评分分离。** 每个测试有两个哈希（§10）。改评分规则不需要重新调用模型。
+1. **Raw.** The schema and tool definitions written in a test are sent to the provider as they are. The runner never
+   rewrites them. A rewritten version is a separate test in the dataset (a variant), tied to the original by `family`.
+2. **A dataset says what to test and how to grade it.** Inputs, schemas, expected results and judge rubrics all live
+   in the dataset and are versioned with it. **Who is tested** (provider, model, API key, which model judges,
+   concurrency, requests per second) belongs to the run configuration, not to the dataset.
+3. **Pure data.** v1 has no custom code graders, so a dataset is safe to upload and share.
+4. **Generation and grading are separate.** Every test has two hashes (section 10). Changing a grading rule does not
+   require calling the model again.
 
-## 2. 文件形态
+## 2. File forms
 
-**单文件**：`.yaml` / `.yml` / `.json`，结构见 §3。
+**Single file**: `.yaml` / `.yml` / `.json`, structured as in section 3.
 
-**目录**（打成 zip 上传）：
+**Directory** (uploaded as a zip):
 
 ```
 my-dataset/
-  dataset.yaml          # 顶层结构，tests 可省略
+  dataset.yaml          # top-level structure; tests may be omitted
   tests/
-    limits.jsonl        # 每行一个 test 对象
-    features.yaml       # 一个 test 列表
+    limits.jsonl        # one test object per line
+    features.yaml       # a list of tests
 ```
 
-`tests/` 下的文件按路径字典序加载，追加到 `tests`。
+Files under `tests/` are loaded in lexicographic path order and appended to `tests`.
 
-**YAML 规则**
+**YAML rules**
 
-- UTF-8，按 YAML 1.2 core schema 解析。YAML 1.1 的加载器会把 `yes` / `no` / `on` / `off` 解析成布尔值，enum 里出现这些词时会悄悄改掉测试。
-- 加载结果只能包含 JSON 类型。会被解析成日期等非 JSON 类型的值是错误，需要加引号（如 `"2026-11-26"`）。
-- 重复 key 是错误。允许 anchor / alias，不要用 merge key `<<`。
-- **对象的 key 顺序有意义。** 加载、存储、发送都必须保持作者写的顺序，因为 schema 的属性顺序会影响模型的输出顺序。
+- UTF-8, parsed with the YAML 1.2 core schema. A YAML 1.1 loader turns `yes` / `no` / `on` / `off` into booleans,
+  which silently changes a test when those words appear in an enum.
+- The loaded result may contain JSON types only. A value that parses into a non-JSON type such as a date is an error;
+  quote it (`"2026-11-26"`).
+- Duplicate keys are an error. Anchors and aliases are allowed; do not use the merge key `<<`.
+- **Object key order is significant.** Loading, storing and sending all keep the order the author wrote, because
+  the order of schema properties affects the order of the model's output.
 
-## 3. 顶层结构
+## 3. Top-level structure
 
-| 字段 | 类型 | 必填 | 说明 |
+| Field | Type | Required | Meaning |
 |---|---|---|---|
-| `spec_version` | `"1.0"` | 是 | 本格式的版本 |
-| `name` | slug | 是 | 数据集名 |
-| `version` | string | 否 | 作者指定的版本号，仅供展示；可比性由哈希决定 |
-| `description` | string | 否 | |
-| `metadata` | object | 否 | 自由字段 |
-| `defaults` | object | 否 | 合并进每个 test 的默认值（§9） |
-| `schemas` | map | 否 | 具名 JSON Schema，供 `output_schema_ref` 引用 |
-| `tools` | map | 否 | 具名 tool 定义，test 的 `tools` 里按名字引用 |
-| `judges` | map | 否 | 具名 judge 评分标准（§8） |
-| `tests` | array | 是* | *目录形态下可放在 `tests/` 里 |
+| `spec_version` | `"1.0"` | yes | Version of this format |
+| `name` | slug | yes | Dataset name |
+| `version` | string | no | Version chosen by the author, for display only; comparability is decided by hashes |
+| `description` | string | no | |
+| `metadata` | object | no | Free-form |
+| `defaults` | object | no | Values merged into every test (section 9) |
+| `schemas` | map | no | Named JSON Schemas, referenced by `output_schema_ref` |
+| `tools` | map | no | Named tool definitions, referenced by name in a test's `tools` |
+| `judges` | map | no | Named judge rubrics (section 8) |
+| `tests` | array | yes* | *In the directory form they may live under `tests/` |
 
 ## 4. Test
 
-| 字段 | 类型 | 默认 | 说明 |
+| Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | string | 必填 | 数据集内唯一。小写字母、数字、`._-`，用 `/` 分段 |
-| `family` | string | = `id` | 同一个任务的不同 schema 写法共享一个 family |
-| `variant` | slug | `canonical` | 这种写法的名字。按"改了什么"命名，不按 provider 命名 |
-| `derived_from` | object | – | 生成器产出的变体的来源：`{test, rules}` |
-| `kind` | `limit` / `feature` / `task` | `task` | 决定测试进哪张报表（§4.1） |
-| `probe` | `{dimension, value}` | – | `kind: limit` 时必填 |
-| `tags` | string[] | `[]` | 切片用（§4.2） |
-| `trials` | int ≥ 1 | run 配置决定 | 建议的重复次数，run 配置可以设上限 |
-| `input` | object | 必填 | §5 |
-| `output_schema` / `output_schema_ref` | object / name | – | 最终输出的 schema，二选一 |
-| `tools` | array | – | tool 名字或内联定义 |
-| `tool_choice` | `auto` / `required` / `none` / `{name}` | 不发送 | |
-| `parallel_tool_calls` | bool | 不发送 | |
-| `request` | object | – | §6 |
-| `grading` | object | – | §7 |
-| `description`、`metadata` | | – | 不参与哈希 |
+| `id` | string | required | Unique within the dataset. Lower-case letters, digits, `._-`, segments separated by `/` |
+| `family` | string | = `id` | Different schema spellings of one task share a family |
+| `variant` | slug | `canonical` | Name of this spelling. Name it for what changed, not for a provider |
+| `derived_from` | object | – | Where a generated variant came from: `{test, rules}` |
+| `kind` | `limit` / `feature` / `task` | `task` | Decides which report the test feeds (section 4.1) |
+| `probe` | `{dimension, value}` | – | Required when `kind: limit` |
+| `tags` | string[] | `[]` | For slicing (section 4.2) |
+| `trials` | int ≥ 1 | set by the run | Suggested number of repetitions; the run configuration can cap it |
+| `input` | object | required | Section 5 |
+| `output_schema` / `output_schema_ref` | object / name | – | Schema of the final output; one or the other |
+| `tools` | array | – | Tool names or inline definitions |
+| `tool_choice` | `auto` / `required` / `none` / `{name}` | not sent | |
+| `parallel_tool_calls` | bool | not sent | |
+| `request` | object | – | Section 6 |
+| `grading` | object | – | Section 7 |
+| `description`, `metadata` | | – | Not part of the hashes |
 
-`output_schema` 和 `tools` 至少要有一个。两者都有时，响应可以是 tool call，也可以是最终输出。
+A test needs at least one of `output_schema` and `tools`. With both, the response may be a tool call or a final
+output.
 
-v1 是单轮的：runner 发一个请求、评一个响应，不执行 tool。多轮上下文只能通过预先写好的 `messages` 提供。
+v1 is single-turn: the runner sends one request and grades one response, and does not execute tools. Earlier turns
+can only be supplied as pre-written `messages`.
 
-### 4.1 三种 kind
+### 4.1 The three kinds
 
-| kind | 用途 | 主要看什么 | 典型 `trials` |
+| kind | Purpose | What to look at | Typical `trials` |
 |---|---|---|---|
-| `limit` | 极限梯子的一级，程序生成 | 每个 `dimension` 上被接受的最大 `value`；质量和冷启动延迟随 `value` 的变化 | 1 |
-| `feature` | 单个关键字或行为的探针 | 特性 × provider 的兼容性矩阵 | 1 |
-| `task` | 真实任务 | 正确率，按 family 汇总 | ≥ 3 |
+| `limit` | One rung of a limit ladder, generated by a program | The largest `value` accepted on each `dimension`; how quality and cold-start latency change with `value` | 1 |
+| `feature` | A probe of one keyword or behaviour | The feature × provider compatibility matrix | 1 |
+| `task` | A realistic job | Accuracy, summarised by family | ≥ 3 |
 
-`probe.dimension` 建议取值：`nesting_depth`、`property_count`、`enum_size`、`optional_count`、`union_count`、`tool_count`、`schema_bytes`、`array_length`、`recursion_depth`。
+Suggested values for `probe.dimension`: `nesting_depth`, `property_count`, `enum_size`, `optional_count`,
+`union_count`, `tool_count`, `schema_bytes`, `array_length`, `recursion_depth`.
 
-### 4.2 Tag 约定
+### 4.2 Tag conventions
 
-自由字符串，用 `命名空间:值`。同一个概念只用一个 tag，跨数据集一致，筛选才有意义：
+Tags are free-form strings of the form `namespace:value`. Use one tag per concept and keep it the same across
+datasets, otherwise filtering by tag means nothing:
 
-- `feature:` — 被测的 schema 或请求特性。
-  - 针对单个 JSON Schema 关键字时，照关键字原样写：`additionalProperties`、`uniqueItems`、`minItems`、`anyOf`、`$ref`、`prefixItems`。
-  - 跨关键字的概念用小写加连字符：`optional`、`nullable`、`numeric-bounds`、`string-length`、`array-bounds`、`recursion`、`nested`、`discriminated-union`、`key-names`（属性名本身的字符和长度）、`tool-choice`、`parallel-tool-calls`、`strict-flag`。
-- `task:` — `extraction`、`classification`、`normalization`、`conversion`、`reasoning`、`generation`、`tool-selection`、`tool-arguments`、`tool-composition`、`abstention`
-- `stress:` — `missing-info`、`long-input`、`long-output`、`unicode`、`multilingual`、`escaping`、`numbers`、`schema-prompt-conflict`、`injection`、`refusal`、`truncation`、`large-catalog`
-- `path:` — `output`（最终输出的 schema）或 `tool`（tool 参数）
-- `probe:` — 探针的类型：`accept`、`tempt`、`invalid`
-- `strict:` — 陈述请求本身的事实，应当与请求一致：请求里没有任何 schema 以 strict 发送时是 `strict:off`，只有一部分以 strict 发送时是 `strict:mixed`，全部 strict 时不加。
-- `record-only` — 正确行为有争议、不应计入正确率的测试。
+- `feature:` — the schema or request feature under test.
+  - For a single JSON Schema keyword, spell it as the keyword: `additionalProperties`, `uniqueItems`, `minItems`,
+    `anyOf`, `$ref`, `prefixItems`.
+  - For a concept that spans keywords, use lower case with hyphens: `optional`, `nullable`, `numeric-bounds`,
+    `string-length`, `array-bounds`, `recursion`, `nested`, `discriminated-union`, `key-names` (the characters and
+    length of property names themselves), `tool-choice`, `parallel-tool-calls`, `strict-flag`.
+- `task:` — `extraction`, `classification`, `normalization`, `conversion`, `reasoning`, `generation`,
+  `tool-selection`, `tool-arguments`, `tool-composition`, `abstention`
+- `stress:` — `missing-info`, `long-input`, `long-output`, `unicode`, `multilingual`, `escaping`, `numbers`,
+  `schema-prompt-conflict`, `injection`, `refusal`, `truncation`, `large-catalog`
+- `path:` — `output` (the schema of the final output) or `tool` (tool parameters)
+- `probe:` — the type of probe: `accept`, `tempt`, `invalid`
+- `strict:` — states a fact about the request and has to agree with it: `strict:off` when no schema in the request
+  is sent as strict, `strict:mixed` when only some are, and no tag when all are.
+- `record-only` — a test whose right behaviour is debatable and which should not count toward accuracy.
 
 ## 5. input
 
 ```yaml
 input:
-  system: 可选的 system prompt
-  prompt: 单条 user 消息的简写        # 与 messages 二选一
+  system: optional system prompt
+  prompt: shorthand for a single user message      # either this or messages
   messages:
     - { role: user, content: "..." }
     - role: assistant
@@ -112,79 +129,96 @@ input:
     - { role: tool, tool_call_id: call_1, content: '{"temp_c": 11}' }
 ```
 
-`content` 在 v1 里只能是字符串。同一个 family 的变体应当使用相同的 `input`。
+In v1 `content` can only be a string. Variants of one family should use the same `input`.
 
 ## 6. request
 
-| 字段 | 默认 | 说明 |
+| Field | Default | Meaning |
 |---|---|---|
-| `max_output_tokens` | run 配置的默认值 | |
-| `temperature` | 不发送 | |
-| `strict` | `true` | 要求 provider 强制 schema；tool 可以用自己的 `strict` 覆盖 |
+| `max_output_tokens` | the run configuration's default | |
+| `temperature` | not sent | |
+| `strict` | `true` | Ask the provider to enforce the schema; a tool can override it with its own `strict` |
 
-没写的参数不发送，由 provider 的默认值决定。
+A parameter that is not written is not sent, and the provider's default applies.
 
-**建议不要在数据集里写 `temperature`。** 很多当前的模型会直接拒绝它（OpenAI 的推理模型在开启推理时、Anthropic 的新模型），而且是否接受还取决于推理强度，同一个模型在不同设置下结论不同。模型拒绝 `temperature` 时，runner 默认把它从请求里去掉、重试，并在结果里记录 `dropped_params`；这个 run 之后的调用不再发送它。run 配置可以把这个行为改成"直接失败"。
+**Do not write `temperature` in a dataset.** Many current models reject it outright (OpenAI's reasoning models when
+reasoning is on, Anthropic's newer models), and whether it is accepted also depends on the reasoning effort, so the
+same model gives different answers under different settings. When a model rejects `temperature`, the runner by
+default removes it from the request, retries, and records `dropped_params` in the result; later calls of that run no
+longer send it. The run configuration can change this to "fail the call".
 
-只有这类可移植的采样参数会被丢弃。schema、tool 定义，以及用户在 run 配置里为某个模型显式填写的 provider 原生参数（例如推理强度）永远不会被丢弃：它们被拒绝时就是一次真实的失败。
+Only portable sampling parameters of this kind are ever dropped. Schemas, tool definitions, and provider-native
+parameters the user set explicitly for a model in the run configuration (reasoning effort, for example) are never
+dropped: when they are rejected, that is a real failure.
 
-`max_output_tokens` 对推理模型包含推理 token，上限设得太小会让输出在写出 JSON 之前就被截断，表现为 `truncated`。
+For reasoning models `max_output_tokens` includes reasoning tokens. A limit that is too small truncates the output
+before any JSON is written, which shows up as `truncated`.
 
 ## 7. grading
 
 ```yaml
 grading:
-  expected_outcome: pass          # 默认 pass
+  expected_outcome: pass          # default: pass
   validate_against: { test: order-extract/canonical }
   checks: [ ... ]
 ```
 
-### 7.1 评分流水线与 outcome
+### 7.1 The grading pipeline and outcomes
 
-每次调用按顺序走下面的阶段，第一个失败的阶段决定 outcome。
+Every call goes through the stages below in order. The first stage that fails decides the outcome.
 
-| # | 阶段 | 失败时的 outcome |
+| # | Stage | Outcome on failure |
 |---|---|---|
-| 1 | provider 以 schema 或 tool 定义不合法为由拒绝请求 | `schema_rejected` |
-| 2 | 其他请求失败（重试之后） | `api_error` |
-| 3 | provider 标记为拒答 | `refusal` |
-| 4 | provider 标记为因 token 上限截断 | `truncated` |
-| 5 | 结构化输出无法解析成 JSON，或应有输出却没有 | `invalid_json` |
-| 6 | 输出不符合**发送的** schema | `schema_violation` |
-| 7 | 输出不符合 `validate_against` 指定的 schema | `constraint_violation` |
-| 8 | 任意一个 check 没通过 | `wrong_answer` |
-| 9 | 全部通过 | `pass` |
+| 1 | The provider rejects the request because the schema or tool definition is not acceptable | `schema_rejected` |
+| 2 | The request fails for another reason (after retries) | `api_error` |
+| 3 | The provider flags a refusal | `refusal` |
+| 4 | The provider flags truncation by the token limit | `truncated` |
+| 5 | The structured output cannot be parsed as JSON, or an output was due and is missing | `invalid_json` |
+| 6 | The output does not match the schema that was **sent** | `schema_violation` |
+| 7 | The output does not match the schema named by `validate_against` | `constraint_violation` |
+| 8 | Any check fails | `wrong_answer` |
+| 9 | Everything passes | `pass` |
 
-- 第 6 步失败是 provider 的问题（语法约束有漏洞）。第 7 步失败说明模型没有遵守被降级成文字的约束。
-- tool 模式下，每个 tool call 的参数按同名 tool 的 `parameters` 校验；调用了未定义的 tool 记为 `schema_violation`。该调没调、不该调却调了，由 `tool_calls` check 判定。
-- 校验器使用 JSON Schema 2020-12，开启 `format` 断言。`multipleOf` 按十进制计算，`19.99` 满足 `multipleOf: 0.01`。
-- **测试是否成功 = `outcome == expected_outcome`。** 这让负面测试成为可能，例如把 `max_output_tokens` 设得很小并期望 `truncated`：provider 如果返回残缺 JSON 却不标记截断，outcome 会是 `invalid_json`，测试失败。
-- 确定性 check（`exact`、`fields`、`tool_calls`）只要 JSON 能解析就执行，结果用于诊断。`judge` check 只在前面全部通过时执行，以控制成本。
-- 分数：各 check 的分数（0–1）按 `weight` 加权平均，未执行的 check 记 0。
+- A failure at stage 6 is the provider's problem: its constrained decoding has a hole. A failure at stage 7 means
+  the model did not obey a constraint that had been reduced to words.
+- In tool mode, the arguments of each tool call are validated against the `parameters` of the tool with that name;
+  a call to a tool that was not defined is a `schema_violation`. Whether a call that should have been made was
+  missed, or one was made that should not have been, is decided by the `tool_calls` check.
+- The validator is JSON Schema 2020-12 with `format` assertions on. `multipleOf` is evaluated in decimal
+  arithmetic, so `19.99` satisfies `multipleOf: 0.01`.
+- **A test succeeds when `outcome == expected_outcome`.** This makes negative tests possible, for example setting
+  `max_output_tokens` very low and expecting `truncated`: if the provider returns broken JSON without flagging the
+  truncation, the outcome is `invalid_json` and the test fails.
+- Deterministic checks (`exact`, `fields`, `tool_calls`) run whenever the JSON parses, and their results are kept
+  for diagnosis. A `judge` check runs only when everything before it passed, to keep the cost down.
+- Score: the weighted average of the check scores (0 to 1) by `weight`; a check that did not run counts as 0.
 
 ### 7.2 validate_against
 
-第 7 步使用的 schema，三选一：
+The schema used at stage 7. One of three forms:
 
-| 写法 | 含义 |
+| Form | Meaning |
 |---|---|
-| `{ test: <id> }` | 用那个测试的 `output_schema`；tool 参数按 tool 名匹配它的 `tools` |
-| `{ schema_ref: <name> }` | 用 `schemas` 里的具名 schema |
-| `{ schema: {...} }` | 内联 |
+| `{ test: <id> }` | Use that test's `output_schema`; tool arguments are matched to its `tools` by tool name |
+| `{ schema_ref: <name> }` | Use a named schema from `schemas` |
+| `{ schema: {...} }` | Inline |
 
-省略时跳过第 7 步。
+When it is omitted, stage 7 is skipped.
 
-### 7.3 Check 类型
+### 7.3 Check types
 
-所有 check 都支持 `id`（显示名）和 `weight`（默认 1）。`exact`、`fields`、`judge` 支持 `path`，把 check 限定在输出的一个子节点上。
+Every check accepts `id` (a display name) and `weight` (default 1). `exact`, `fields` and `judge` accept `path`,
+which limits the check to one node of the output.
 
-**`exact`** — 规范化后的相等：对象的 key 顺序无关，数组顺序有关，数值按数值比较（`1` 等于 `1.0`）。整数按 64 位精确比较，所以 2^53 以上的整数不会因为浮点而相等。
+**`exact`** — equality after normalisation: object key order does not matter, array order does, and numbers are
+compared by value (`1` equals `1.0`). Integers are compared exactly as 64-bit values, so integers above 2^53 do not
+become equal through floating point.
 
 ```yaml
 - { type: exact, path: "$.category", expected: billing }
 ```
 
-**`fields`** — 字段级比较，支持部分得分。
+**`fields`** — field-by-field comparison with partial credit.
 
 ```yaml
 - type: fields
@@ -193,150 +227,175 @@ grading:
   rules:
     - { path: "$.discount", match: number, abs_tol: 0.000001 }
     - { path: "$.note", match: ignore }
-  extra_keys: forbid          # 默认 forbid：expected 里没有的字段算不匹配
-  null_equals_absent: false   # 默认 false
-  pass_threshold: 1.0         # 默认 1.0
+  extra_keys: forbid          # default forbid: a field that expected lacks counts as a mismatch
+  null_equals_absent: false   # default false
+  pass_threshold: 1.0         # default 1.0
 ```
 
-| `match` | 参数 | 含义 |
+| `match` | Parameters | Meaning |
 |---|---|---|
-| `exact` | – | 同 `exact` check |
-| `ignore_case` | – | 字符串，忽略大小写 |
-| `normalized` | `normalize` | 字符串，先做规范化；默认 `[nfkc, trim, collapse_ws, casefold]` |
-| `number` | `abs_tol`、`rel_tol` | 数值，在容差内相等 |
-| `regex` | `pattern` | 实际值必须整体匹配；忽略 expected 的值 |
-| `one_of` | `values` | 实际值等于其中任意一个 |
-| `unordered` | `key` | 数组不计顺序；对象数组可以用 `key` 对齐 |
-| `exists` | – | 路径存在即可 |
-| `ignore` | – | 不参与比较和计分 |
+| `exact` | – | Same as the `exact` check |
+| `ignore_case` | – | Strings, ignoring case |
+| `normalized` | `normalize` | Strings, normalised first; default `[nfkc, trim, collapse_ws, casefold]` |
+| `number` | `abs_tol`, `rel_tol` | Numbers, equal within the tolerance |
+| `regex` | `pattern` | The actual value must match in full; the expected value is ignored |
+| `one_of` | `values` | The actual value equals any one of them |
+| `unordered` | `key` | An array regardless of order; arrays of objects can be aligned by `key` |
+| `exists` | – | The path only has to exist |
+| `ignore` | – | Left out of comparison and scoring |
 
-- 路径是 JSONPath（RFC 9535）的子集：`$.name`、`$['带-符号的名字']`、`[0]`、`[*]`。
-- `expected` 是 `null` 时，`normalized`、`number`、`ignore_case` 只接受 `null`。
-- `regex` 使用 Rust `regex` 语法（没有 lookaround 和反向引用），必须匹配整个值。
-- 规则选择：匹配某个叶子的规则里最具体的生效，并列时取靠后的。作用在容器节点上的 `ignore` / `exists` 覆盖整个子树。
-- 计分单位是 `expected` 的每个未被忽略的叶子，加上 `extra_keys: forbid` 时实际输出里多出来的叶子。分数 = 匹配数 / 总数。
+- Paths are a subset of JSONPath (RFC 9535): `$.name`, `$['name-with-symbols']`, `[0]`, `[*]`.
+- When `expected` is `null`, the `normalized`, `number` and `ignore_case` rules accept only `null`.
+- `regex` uses Rust `regex` syntax (no lookaround, no backreferences) and must match the whole value.
+- Choosing a rule: of the rules that match a leaf, the most specific one applies, and the later one wins a tie. An
+  `ignore` or `exists` rule on a container node covers its whole subtree.
+- The unit of scoring is every leaf of `expected` that is not ignored, plus, under `extra_keys: forbid`, every
+  extra leaf in the actual output. Score = matched / total.
 
-**`tool_calls`** — 对 tool call 列表的断言。
+**`tool_calls`** — assertions about the list of tool calls.
 
 ```yaml
 - type: tool_calls
   expected:
     - name: get_weather
-      arguments: { city: Lyon, unit: celsius }   # 省略则只断言名字
+      arguments: { city: Lyon, unit: celsius }   # omit to assert the name only
       rules: [ { path: "$.city", match: normalized } ]
-  order: any            # 默认 any
-  allow_extra: false    # 默认 false
+  order: any            # default any
+  allow_extra: false    # default false
 ```
 
-`expected: []` 断言不应调用任何 tool。`arguments` 的比较规则与 `fields` 相同。
+`expected: []` asserts that no tool is called. `arguments` are compared with the same rules as `fields`.
 
-**`judge`** — 交给 judge 模型评分，见 §8。
+**`judge`** — graded by a judge model, see section 8.
 
 ```yaml
 - type: judge
   path: "$.summary"
   rubric: summary_faithfulness
-  reference: 这个测试的参考答案或要点
+  reference: the reference answer or key points for this test
 ```
 
-也可以不引用 rubric，直接内联 `criteria` 等字段；同时出现时内联字段覆盖 rubric。
+A check can also skip the rubric and give `criteria` and the other fields inline; when both are present, the inline
+fields override the rubric.
 
-## 8. Judge 评分标准
+## 8. Judge rubrics
 
-数据集里放**评分标准**，run 配置里放 **judge 用哪个模型**。
+The dataset holds the **rubric**; the run configuration holds **which model judges**.
 
 ```yaml
 judges:
   summary_faithfulness:
     criteria: |
-      5 - ……
-      1 - ……
-    scale: { min: 1, max: 5 }     # 或 binary（默认）
-    pass_threshold: 4             # 数值量表时必填
-    include: [input, reference]   # 默认模板里给 judge 看哪些上下文
+      5 - ...
+      1 - ...
+    scale: { min: 1, max: 5 }     # or binary (the default)
+    pass_threshold: 4             # required for a numeric scale
+    include: [input, reference]   # which context the default template shows the judge
     calibration:
-      - { output: "……", score: 5 }
-      - { output: "……", score: 1, note: 编造 }
+      - { output: "...", score: 5 }
+      - { output: "...", score: 1, note: invented }
 ```
 
-| 字段 | 说明 |
+| Field | Meaning |
 |---|---|
-| `criteria` | 评分标准正文。写清每个分数档对应什么 |
-| `scale` | `binary`，或 `{min, max}` 的整数量表 |
-| `pass_threshold` | 数值量表的通过线（含） |
-| `include` | `input`、`reference`、`schema`、`tool_calls` 的子集，默认 `[input, reference]` |
-| `prompt_template` | 完全自定义的 judge prompt（见下） |
-| `calibration` | 已知判决的样例，**不给 judge 看**，用来度量 judge 本身 |
+| `criteria` | The rubric text. Say what each score level stands for |
+| `scale` | `binary`, or an integer scale `{min, max}` |
+| `pass_threshold` | The passing score of a numeric scale (inclusive) |
+| `include` | A subset of `input`, `reference`, `schema`, `tool_calls`; default `[input, reference]` |
+| `prompt_template` | A fully custom judge prompt (see below) |
+| `calibration` | Examples with known verdicts, **never shown to the judge**, used to measure the judge itself |
 
-**判决格式由框架固定**，judge 自己也用结构化输出调用，先写简短理由再给结论。理由字段叫 `explanation` 而不是 `reasoning`：Anthropic 的文档说明，名为 `reasoning` / `thinking` / `trace` 的输出字段可能触发拒答。
+**The verdict format is fixed by the framework.** The judge is itself called with structured output, and writes a
+short explanation before the conclusion. The field is called `explanation`, not `reasoning`: Anthropic's
+documentation says an output field named `reasoning`, `thinking` or `trace` can trigger a refusal.
 
-- `binary`：`{"explanation": string, "verdict": "pass" | "fail"}`
-- 数值量表：`{"explanation": string, "score": integer}`，通过与否由框架按 `pass_threshold` 计算，分数归一化为 `(score − min) / (max − min)`
+- `binary`: `{"explanation": string, "verdict": "pass" | "fail"}`
+- numeric scale: `{"explanation": string, "score": integer}`; whether it passes is computed by the framework from
+  `pass_threshold`, and the score is normalised to `(score − min) / (max − min)`
 
-**默认模板**把 `criteria` 和 `include` 指定的上下文分别包在带标签的块里，并声明块内内容是数据而不是指令（被评的输出可能包含注入文本）。
+**The default template** wraps `criteria` and each piece of context named by `include` in its own labelled block and
+states that the content of the blocks is data, not instructions (the output being judged may contain injected text).
 
-**自定义模板**可用的变量：`{{criteria}}`、`{{input}}`、`{{system}}`、`{{output}}`、`{{reference}}`、`{{schema}}`、`{{tool_calls}}`。必须包含 `{{output}}` 或 `{{tool_calls}}`；出现未知变量是错误。判决格式的说明仍由框架追加。
+**A custom template** can use the variables `{{criteria}}`, `{{input}}`, `{{system}}`, `{{output}}`,
+`{{reference}}`, `{{schema}}`, `{{tool_calls}}`. It must contain `{{output}}` or `{{tool_calls}}`; an unknown
+variable is an error. The description of the verdict format is still appended by the framework.
 
-**校准**：每次 run 可以先让 judge 评一遍 `calibration`，报告它与已知判决的一致率。一致率低于 run 配置的阈值时给出警告。judge 的输入输出全部保存，UI 里可以人工覆盖判决。
+**Calibration**: before a run, the judge can first grade the `calibration` examples, and its agreement with the
+known verdicts is reported. Below the threshold set in the run configuration, a warning is given. All judge inputs
+and outputs are stored, and a verdict can be overridden by hand in the UI.
 
-## 9. defaults 的合并
+## 9. How defaults merge
 
-`defaults` 可以包含除 `id`、`family`、`variant`、`derived_from`、`probe` 之外的任何 test 字段。合并规则：对象递归合并，数组和标量整体替换，test 里的值优先。`output_schema` 与 `output_schema_ref`、`prompt` 与 `messages` 各算一个槽位，test 里写了其中一个就覆盖 defaults 里的另一个。
+`defaults` may contain any test field except `id`, `family`, `variant`, `derived_from` and `probe`. Merge rule:
+objects merge recursively, arrays and scalars are replaced as a whole, and the test's value wins. `output_schema`
+with `output_schema_ref`, and `prompt` with `messages`, each count as one slot: when the test writes one of the
+pair, it replaces the other one coming from defaults.
 
-## 10. 版本与哈希
+## 10. Versions and hashes
 
-在合并 defaults、解析完所有引用之后计算：
+Computed after defaults are merged and every reference is resolved:
 
-| 哈希 | 覆盖 | 用途 |
+| Hash | Covers | Use |
 |---|---|---|
-| `gen_hash` | `input`、`output_schema`、`tools`、`tool_choice`、`parallel_tool_calls`、`request` | 相同 ⇒ 请求相同，已有的模型输出可以复用 |
-| `grade_hash` | `grading`（rubric 内联、`validate_against` 解析成实际 schema） | 只有它变了 ⇒ 重新评分即可，不用重新调用模型 |
-| `content_hash` | 按 id 排序的全部 `(id, gen_hash, grade_hash)` | 整个数据集的指纹 |
+| `gen_hash` | `input`, `output_schema`, `tools`, `tool_choice`, `parallel_tool_calls`, `request` | Same hash ⇒ same request, so existing model outputs can be reused |
+| `grade_hash` | `grading` (rubrics inlined, `validate_against` resolved to the actual schema) | Only this changed ⇒ re-grading is enough, no new model calls |
+| `content_hash` | Every `(id, gen_hash, grade_hash)`, sorted by id | The fingerprint of the whole dataset |
 
-序列化方式：UTF-8、无多余空白、保持作者写的 key 顺序的 JSON，取 SHA-256。`description`、`tags`、`metadata`、`kind`、`probe`、`family`、`variant`、`derived_from`、`trials` 不参与哈希。
+Serialisation: UTF-8 JSON without extra whitespace, keys in the order the author wrote them, hashed with SHA-256.
+`description`, `tags`, `metadata`, `kind`, `probe`, `family`, `variant`, `derived_from` and `trials` are not part of
+any hash.
 
-两个 run 里同一个测试的 `gen_hash` 和 `grade_hash` 都相同时，结果可以直接比较。对比视图在哈希不同时给出警告。
+When a test has the same `gen_hash` and the same `grade_hash` in two runs, the results can be compared directly. The
+comparison view warns when the hashes differ.
 
-## 11. 上传校验
+## 11. Validation on upload
 
-**错误（拒绝上传）**
+**Errors (the upload is refused)**
 
-| 代码 | 规则 |
+| Code | Rule |
 |---|---|
-| E01 | 文件结构不符合 `spec/dataset.schema.json` |
-| E02 | YAML 里出现非 JSON 类型或重复 key |
-| E03 | test `id` 重复 |
-| E04 | 引用无法解析：`output_schema_ref`、tool 名、`rubric`、`validate_against.test`、`derived_from.test` |
-| E05 | 合并后的 test 没有 `input`，或既没有 `output_schema` 也没有 `tools` |
-| E06 | `kind: limit` 与 `probe` 没有成对出现 |
-| E07 | check 与测试不匹配：`exact` / `fields` 需要 `output_schema`，`tool_calls` 需要 `tools`，期望调用的 tool 不在 `tools` 里 |
-| E08 | `exact` 的 `expected` 不符合用于校验的 schema（`expected_outcome` 为 `pass` 时） |
-| E09 | 规则参数与 `match` 不符，或正则、路径不合法 |
-| E10 | 数值量表缺少 `pass_threshold` 或超出范围；`calibration` 条目与量表不符 |
-| E11 | 自定义模板里有未知变量，或缺少 `{{output}}` |
+| E01 | The file does not match `spec/dataset.schema.json` |
+| E02 | The YAML contains a non-JSON type or a duplicate key |
+| E03 | A test `id` is repeated |
+| E04 | A reference cannot be resolved: `output_schema_ref`, a tool name, `rubric`, `validate_against.test`, `derived_from.test` |
+| E05 | A merged test has no `input`, or has neither `output_schema` nor `tools` |
+| E06 | `kind: limit` and `probe` do not come together |
+| E07 | A check does not fit its test: `exact` / `fields` need `output_schema`, `tool_calls` needs `tools`, an expected call names a tool that is not in `tools` |
+| E08 | The `expected` of an `exact` check does not match the schema used for validation (when `expected_outcome` is `pass`) |
+| E09 | A rule's parameters do not fit its `match`, or a regex or path is invalid |
+| E10 | A numeric scale has no `pass_threshold` or one outside its range; a `calibration` entry does not fit the scale |
+| E11 | A custom template has an unknown variable, or lacks `{{output}}` |
 
-**警告**
+**Warnings**
 
-| 代码 | 规则 |
+| Code | Rule |
 |---|---|
-| W01 | `output_schema` 或 tool 的 `parameters` 不是合法的 JSON Schema 2020-12。探针可能有意为之；`expected_outcome: schema_rejected` 时不报 |
-| W02 | 有多个变体的 family 没有恰好一个 `canonical` |
-| W03 | 同一个 family 的 `input` 不一致 |
-| W04 | `fields` 的 `expected`，或 `tool_calls` 的期望参数，不符合对应的 schema |
-| W05 | `feature` 测试没有 `feature:` 或 `stress:` tag |
-| W06 | judge rubric 没有 `calibration` 样例 |
+| W01 | `output_schema` or a tool's `parameters` is not valid JSON Schema 2020-12. A probe may mean it; not reported when `expected_outcome: schema_rejected` |
+| W02 | A family with several variants does not have exactly one `canonical` |
+| W03 | The `input` differs within one family |
+| W04 | The `expected` of a `fields` check, or the expected arguments of a `tool_calls` check, do not match the corresponding schema |
+| W05 | A `feature` test has no `feature:` or `stress:` tag |
+| W06 | A judge rubric has no `calibration` examples |
 
-### 11.1 离线自检
+### 11.1 Offline self-check
 
-`strout-eval datasets check FILE` 在不调用任何模型的情况下，用真实的评分流水线把每个测试**自己的标准答案**评一遍。答案来自：
+`strout-eval datasets check FILE` grades every test against **its own known-good answer** with the real grading
+pipeline, without calling any model. The answer comes from:
 
-- `metadata.example`：`{output: <JSON>}`、`{tool_calls: [{name, arguments}]}`，或 `{text: "<原始回复>"}`；
-- 没有 `metadata.example` 时，从 checks 推出：不带 `path` 的 `exact` / `fields` 的 `expected`，以及每个调用都写了 `arguments` 的 `tool_calls`。
+- `metadata.example`: `{output: <JSON>}`, `{tool_calls: [{name, arguments}]}`, or `{text: "<raw reply>"}`;
+- without `metadata.example`, it is derived from the checks: the `expected` of an `exact` / `fields` check that has
+  no `path`, and a `tool_calls` check whose every call lists its `arguments`.
 
-标准答案评出来的 outcome 不等于 `expected_outcome` 的测试是坏测试，命令会列出它和第一个原因，并以状态 1 退出。期望 `schema_rejected`、`refusal`、`truncated` 的测试由 provider 决定，不参与。`--answers FILE` 改为评一份外部答案：`{"<test id>": {"output": …}}`。
+A test whose own answer does not produce its `expected_outcome` is a broken test: the command lists it with the
+first reason and exits with status 1. Tests that expect `schema_rejected`, `refusal` or `truncated` are decided by
+a provider and take no part. `--answers FILE` grades an external set of answers instead:
+`{"<test id>": {"output": …}}`.
 
-`metadata` 不参与哈希，所以增删 `metadata.example` 不影响结果的可比性。
+`metadata` is not part of the hashes, so adding or removing `metadata.example` does not affect the comparability of
+results.
 
-## 12. v1 不包含
+## 12. Not in v1
 
-多模态输入、runner 执行 tool 的多轮循环、自定义代码评分器、按 provider 跳过测试。`content` 目前只能是字符串，将来扩展为内容块列表时会升级 `spec_version`。
+Multimodal input, multi-turn loops in which the runner executes tools, custom code graders, skipping tests per
+provider. `content` can only be a string for now; when it is extended to a list of content blocks, `spec_version`
+will go up.

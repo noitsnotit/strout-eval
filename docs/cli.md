@@ -41,9 +41,11 @@ Without installing, `cargo run --release -- <command>` from `backend/` does the 
 | `strout-eval datasets add FILE` | Validate a YAML or JSON dataset and save it |
 | `strout-eval datasets check FILE [--answers FILE]` | Validate a dataset file without saving it and grade answers offline; no model is called |
 | `strout-eval run -d DATASET... -m SPEC...` | Run an evaluation and wait for it |
-| `strout-eval evals` | List evaluations, newest first |
+| `strout-eval evals` | List evaluations, newest first, with their names |
+| `strout-eval rename ID [NAME]` | Name an evaluation; with no name it goes back to its start time |
 | `strout-eval show ID [--full]` | One evaluation: runs, per-test results, failures |
 | `strout-eval compare ID... [--basis B] [--by GROUPING]` | Which run is better: coverage, results, latency, tokens, head to head, limits |
+| `strout-eval requests ID... [--failed] [--outcome O]... [--test TEXT]` | The provider's request id of every call, to report a problem |
 | `strout-eval result RESULT_ID [--part P]` | One trial in detail |
 | `strout-eval delete ID` | Delete an evaluation or a single run |
 
@@ -71,6 +73,10 @@ A model spec is `provider/model[:effort[,effort...]][@template][#key[,key...]]`.
 - `@template` applies a request template by name. Template parameters are merged first, then the effort.
 - `#key` picks a named key; without it the provider's first key is used. Several keys, comma-separated, give one run
   per key, so `openai/gpt-6-luna#default,work` runs the same model under both and puts them side by side.
+
+`--name "Luna vs Haiku, strict tools"` names the evaluation. Without it the evaluation is called
+`Run at <date and time it started>`, in local time; the web UI uses the same default. `strout-eval rename` changes
+the name later. `evals --json`, `show --json` and `run --json` carry it as `name`.
 
 Options: `--kind` and `--tag` (repeatable) filter tests; `--trials`, `--concurrency`, `--rps`, `--retries`,
 `--timeout`, `--max-output-tokens`, `--temperature`; `--non-strict` runs the baseline without schema enforcement;
@@ -197,6 +203,26 @@ strout-eval result 23 --part response    # raw provider response
 ```
 
 `--part` always prints JSON. Without it, `--json` prints everything at once.
+
+### Request ids
+
+Every result keeps the id the provider gave the request: the `x-request-id` response header from OpenAI, the
+`request-id` response header from Anthropic. It is what their support asks for when they look into a request.
+
+- `strout-eval requests ID` lists the ids of a whole evaluation (`grp_...`) or of chosen runs (`run_...`), one row
+  per trial. `--failed` keeps the trials that did not succeed, `--outcome api_error` (repeatable) keeps those
+  outcomes, `--test TEXT` keeps tests whose id contains the text. With `--json` each row has `result_id`, `test_id`,
+  `run_id`, `provider`, `model`, `effort`, `template`, `key`, `trial`, `outcome`, `success`, `http_status`,
+  `latency_ms`, `finished_at`, `error`, `request_id`, `client_request_id` and `earlier_attempts`.
+- `strout-eval result ID` prints it, and `--part verdict` returns `request_id`.
+- `show` lists it next to every failed trial, as `request_id` under `failures` with `--json`.
+- Requests to OpenAI also carry an `X-Client-Request-Id` header with an id made by strout-eval, kept as
+  `client_request_id`. OpenAI can look a request up by it even when no response came back, as after a timeout.
+  Set that header yourself under custom headers and strout-eval leaves it alone.
+- When a trial took more than one request, because a call was retried or a parameter was refused,
+  `earlier_attempts` lists the status and ids of the requests that were not kept.
+- `request_id` is null when no response came back (a timeout or a network error), for results stored before
+  strout-eval kept ids, and for the mock provider. For OpenAI, use `client_request_id` in that case.
 
 ## Checking a dataset before you run it
 

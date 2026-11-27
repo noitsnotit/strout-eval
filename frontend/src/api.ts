@@ -88,6 +88,17 @@ export const ms = (x: number | null | undefined) =>
 export const compact = (n: number | null | undefined) =>
   n === null || n === undefined ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`;
 
+/** A moment in local time, as YYYY-MM-DD HH:MM. */
+export function stamp(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** What an evaluation is called: the name it was given, else when it started. The CLI spells the default the same way. */
+export const evalName = (name: string | null | undefined, startedAt?: string | null) => name?.trim() || `Run at ${stamp(startedAt)}`;
+
 export function ago(iso?: string | null) {
   if (!iso) return "";
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, PROVIDER_NAME } from "../api";
+import { evalName, api, PROVIDER_NAME } from "../api";
 import { navigate, Notice, Segmented, Toggle } from "../ui";
 
 /** What is chosen for one model: every effort x template x key combination becomes its own run.
@@ -17,6 +17,7 @@ export function NewRun() {
   const [testsOf, setTestsOf] = useState<Record<string, any[]>>({});
   const [providers, setProviders] = useState<any[]>([]);
   const [catalog, setCatalog] = useState<any>(null);
+  const [name, setName] = useState("");
   const [templates, setTemplates] = useState<any[]>([]);
   const [datasetIds, setDatasetIds] = useState<string[]>([]);
   const [kinds, setKinds] = useState<string[]>([]);
@@ -155,6 +156,7 @@ export function NewRun() {
     try {
       const [jp, jm] = judge.split("|");
       const r = await api.post("/runs", {
+        name: name.trim() || null,
         dataset_ids: datasetIds,
         targets: runs,
         filter: { kinds, tags },
@@ -192,6 +194,18 @@ export function NewRun() {
 
       <div className="compose">
         <div className="form">
+          <section className="row">
+            <div className="row-label">
+              <h2>Name</h2>
+              <p>What this evaluation is called in the list. You can change it later.</p>
+            </div>
+            <div className="row-body">
+              <label className="field name-field">
+                <input className="input" maxLength={80} placeholder={evalName(null, new Date().toISOString())} aria-label="Name of the evaluation" value={name} onChange={(e) => setName(e.target.value)} />
+                <small>Optional. Left empty, it is named after the time it starts.</small>
+              </label>
+            </div>
+          </section>
           <section className="row">
             <div className="row-label">
               <h2>Datasets</h2>

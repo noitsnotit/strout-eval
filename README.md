@@ -139,6 +139,13 @@ backend's environment when a request is sent, and never saved. The headers that 
 **Temperature** is not sent unless a test or your run settings ask for it, because many current models reject it.
 If a model does reject it, the run drops it, tries again, and marks the run so you know.
 
+**Names.** Give an evaluation a name when you start it, or rename it later from its page or with
+`strout-eval rename`. Without a name it is called `Run at <date and time>`. Hover over a name in the list to see
+when it ran and which datasets it used.
+
+**Request ids.** Open any trial to see the id the provider gave that request, with a copy button, so you can hand
+it to OpenAI or Anthropic when something needs looking into. Requests that were retried keep their ids too.
+
 **Where results live.** `~/.strout-eval/strout-eval.sqlite`, so the web UI and the command line agree whichever
 folder you start them from. Change it with `--db` or `STROUT_DB`. `STROUT_ADDR` changes the address (default
 `127.0.0.1:8787`).

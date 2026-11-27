@@ -224,6 +224,24 @@ input[type="checkbox"] { accent-color: var(--text); width: 13px; height: 13px; m
 .eval-head a:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .eval-head .btn { opacity: 0; }
 .eval:hover .eval-head .btn, .eval-head .btn:focus-visible { opacity: 1; }
+.eval-head { position: relative; }
+/* What a short name leaves out. Shown while the pointer or the keyboard focus is on the name. */
+.about {
+  display: none; position: absolute; top: 30px; left: 10px; z-index: 20; gap: 6px; padding: 10px 12px; min-width: 300px; max-width: 520px;
+  background: var(--raised); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); font-size: 12.5px; pointer-events: none;
+}
+.eval-head a:hover + .about, .eval-head a:focus-visible + .about { display: grid; }
+/* The last evaluation sits at the foot of the page, so its details open upwards. */
+.eval:last-child:not(:first-child) .about { top: auto; bottom: 32px; }
+.about > div { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 12px; }
+.about dt { color: var(--text-3); }
+.about dd.about-list { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.about dd.about-list > span { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.about small { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.field.name-field { max-width: 440px; }
+.rename { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rename .input { width: 380px; max-width: 60vw; height: 32px; font-size: 15px; font-weight: 600; }
+.eval-sub { margin-top: -6px; max-width: 110ch; }
 .eval-run { height: 34px; border-radius: 6px; cursor: pointer; }
 .eval-run:hover { background: var(--panel); }
 .eval-model { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
@@ -592,3 +610,11 @@ button.plain:hover { text-decoration: underline; text-underline-offset: 3px; }
   .score .sc-m { width: 170px; }
   .sc-cell { grid-template-columns: 84px minmax(20px, 1fr); }
 }
+
+/* Request ids in the trial inspector: long values, each with its own copy button. */
+.ids { display: grid; gap: 2px; }
+.ids > div { display: grid; grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 26px; }
+.ids dt { color: var(--text-3); font-size: 12px; }
+.ids dd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ids dd .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.ids dd small { color: var(--text-3); white-space: nowrap; }

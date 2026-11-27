@@ -18,6 +18,7 @@ use clap::{Args, Parser, Subcommand};
         strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5 --json\n  \
         strout-eval show <evaluation id> --json                    # runs, per-test results, failures\n  \
         strout-eval compare <evaluation id> --json                 # which run is better, like for like\n  \
+        strout-eval requests <evaluation id> --failed --json       # provider request ids, to report a problem\n  \
         strout-eval result <result id> --part output --json        # one trial in detail"
 )]
 pub struct Cli {
@@ -94,6 +95,25 @@ pub enum Cmd {
         #[arg(long, value_name = "GROUPING")]
         by: Option<String>,
     },
+    /// List the provider's request id of every call: what OpenAI or Anthropic ask for to look into a request.
+    ///
+    /// Each row is one trial with the id from the response (`x-request-id` from OpenAI, `request-id` from
+    /// Anthropic), the id strout-eval sent to OpenAI as X-Client-Request-Id, and the ids of earlier requests
+    /// for the same trial that were retried.
+    Requests {
+        /// One evaluation id (grp_...), or one or more run ids (run_...).
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Only trials that did not succeed.
+        #[arg(long)]
+        failed: bool,
+        /// Only trials with this outcome, such as api_error or schema_rejected. Repeatable.
+        #[arg(long = "outcome", value_name = "OUTCOME")]
+        outcomes: Vec<String>,
+        /// Only tests whose id contains this text.
+        #[arg(long, value_name = "TEXT")]
+        test: Option<String>,
+    },
     /// Show one trial in detail.
     Result {
         /// Result id, as listed under "failures" by `show`.
@@ -101,6 +121,12 @@ pub enum Cmd {
         /// Print only one part: verdict, output, test, request or response.
         #[arg(long, value_parser = ["verdict", "output", "test", "request", "response"])]
         part: Option<String>,
+    },
+    /// Name an evaluation. With no name it goes back to "Run at <when it started>".
+    Rename {
+        /// Evaluation id (grp_...).
+        id: String,
+        name: Option<String>,
     },
     /// Delete an evaluation (grp_...) or a single run (run_...) with its results.
     Delete { id: String },
@@ -172,6 +198,9 @@ pub enum DatasetsCmd {
 
 #[derive(Args)]
 pub struct RunArgs {
+    /// What to call the evaluation. Default: "Run at <when it started>".
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
     /// Dataset id or name. Repeat to run several datasets together in one evaluation.
     #[arg(long = "dataset", short, required = true, value_name = "DATASET")]
     pub datasets: Vec<String>,
@@ -400,6 +429,11 @@ fn print_comparison(o: &Value, by: Option<&str>) {
     }
 }
 
+/// What an evaluation is called, from any of its runs: the name it was given, else when it started.
+fn named(run: &Value) -> String {
+    run["evaluation_name"].as_str().map(String::from).unwrap_or_else(|| default_evaluation_name(run["created_at"].as_str().unwrap_or("")))
+}
+
 fn pct(v: &Value) -> String {
     v.as_f64().map_or("-".into(), |x| format!("{:.0}%", x * 100.0))
 }
@@ -459,18 +493,20 @@ fn digest(m: &Value, full: bool) -> Value {
             for t in cell["trials"].as_array().into_iter().flatten().filter(|t| t["success"] == false) {
                 failures.push(json!({
                     "result_id": t["id"], "test_id": row["test_id"], "run_id": rid, "run": run_label(r), "trial": t["trial"],
-                    "outcome": t["outcome"], "expected_outcome": row["expected_outcome"],
+                    "outcome": t["outcome"], "expected_outcome": row["expected_outcome"], "request_id": t["request_id"],
                 }));
             }
         }
         tests.push(json!({ "test_id": row["test_id"], "dataset": row["dataset"], "kind": row["kind"], "family": row["family"], "variant": row["variant"],
                            "expected_outcome": row["expected_outcome"], "results": results }));
     }
-    json!({ "evaluation_id": m["runs"][0]["group_id"], "dataset": m["runs"][0]["dataset_name"], "runs": runs, "tests": tests, "failures": failures })
+    json!({ "evaluation_id": m["runs"][0]["group_id"], "name": named(&m["runs"][0]), "created_at": m["runs"][0]["created_at"],
+            "dataset": m["runs"][0]["dataset_name"], "runs": runs, "tests": tests, "failures": failures })
 }
 
 fn print_digest(d: &Value) {
-    println!("Evaluation {}  dataset {}", text(&d["evaluation_id"]), text(&d["dataset"]));
+    println!("Evaluation {}  \"{}\"  started {}", text(&d["evaluation_id"]), text(&d["name"]), text(&d["created_at"]));
+    println!("Datasets: {}", text(&d["dataset"]));
     println!();
     let runs = d["runs"].as_array().cloned().unwrap_or_default();
     table(
@@ -523,12 +559,12 @@ fn print_digest(d: &Value) {
     } else {
         println!("{} failed trial(s). Inspect one with: strout-eval result <RESULT>", failures.len());
         table(
-            &["RESULT", "TEST", "RUN", "TRIAL", "OUTCOME", "EXPECTED"],
+            &["RESULT", "TEST", "RUN", "TRIAL", "OUTCOME", "EXPECTED", "REQUEST ID"],
             &failures
                 .iter()
                 .map(|f| {
                     vec![text(&f["result_id"]), text(&f["test_id"]), text(&f["run"]), (f["trial"].as_i64().unwrap_or(0) + 1).to_string(),
-                         text(&f["outcome"]), text(&f["expected_outcome"])]
+                         text(&f["outcome"]), text(&f["expected_outcome"]), text(&f["request_id"])]
                 })
                 .collect::<Vec<_>>(),
         );
@@ -608,6 +644,7 @@ async fn run_eval(state: &AppState, a: RunArgs, json_out: bool) -> Result<i32, S
         None => None,
     };
     let request = json!({
+        "name": a.name,
         "dataset_ids": dataset_ids, "targets": targets, "judge": judge,
         "filter": { "kinds": a.kinds, "tags": a.tags },
         "settings": {
@@ -713,6 +750,8 @@ fn recorded(answer: &Value) -> crate::providers::Normalized {
         latency_ms: 0,
         retry_after_s: None,
         unsupported_param: None,
+        request_id: None,
+        client_request_id: None,
         request: Value::Null,
         response: Value::Null,
     }
@@ -1031,7 +1070,7 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                 emit(&json!(groups
                     .iter()
                     .map(|(g, runs)| json!({
-                        "evaluation_id": g, "dataset": runs[0]["dataset_name"], "created_at": runs[0]["created_at"],
+                        "evaluation_id": g, "name": named(&runs[0]), "dataset": runs[0]["dataset_name"], "created_at": runs[0]["created_at"],
                         "runs": runs.iter().map(|r| json!({ "id": r["id"], "label": run_label(r), "status": r["status"],
                                                              "success_rate": r["summary"]["success_rate"] })).collect::<Vec<_>>(),
                     }))
@@ -1040,10 +1079,10 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                 let rows: Vec<Vec<String>> = groups
                     .iter()
                     .flat_map(|(g, runs)| {
-                        runs.iter().map(move |r| vec![g.clone(), text(&r["dataset_name"]), run_label(r), text(&r["status"]), pct(&r["summary"]["success_rate"]), text(&r["created_at"])])
+                        runs.iter().map(move |r| vec![g.clone(), named(r), run_label(r), text(&r["status"]), pct(&r["summary"]["success_rate"]), text(&r["dataset_name"])])
                     })
                     .collect();
-                table(&["EVALUATION", "DATASET", "RUN", "STATUS", "SUCCESS", "STARTED"], &rows);
+                table(&["EVALUATION", "NAME", "RUN", "STATUS", "SUCCESS", "DATASETS"], &rows);
             }
         }
 
@@ -1057,11 +1096,54 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
             }
         }
 
+        Cmd::Requests { ids, failed, outcomes, test } => {
+            let key = if ids[0].starts_with("run_") { "runs" } else { "group" };
+            let mut q = HashMap::from([(key.to_string(), ids.join(","))]);
+            if failed {
+                q.insert("failed".into(), "1".into());
+            }
+            if !outcomes.is_empty() {
+                q.insert("outcome".into(), outcomes.join(","));
+            }
+            if let Some(t) = test {
+                q.insert("test".into(), t);
+            }
+            let Json(v) = request_ids(State(state.clone()), Query(q)).await.map_err(api_err)?;
+            if json_out {
+                emit(&v);
+            } else {
+                let list = v.as_array().cloned().unwrap_or_default();
+                let mut rows = Vec::new();
+                for r in &list {
+                    // The same spelling as a model spec, so two efforts or keys of one model can be told apart.
+                    let run = run_label(&json!({ "provider": r["provider"], "model": r["model"],
+                                                 "config": { "effort": r["effort"], "template": { "name": r["template"] }, "key_name": r["key"] } }));
+                    let trial = (r["trial"].as_i64().unwrap_or(0) + 1).to_string();
+                    rows.push(vec![text(&r["result_id"]), text(&r["test_id"]), run.clone(), trial.clone(), text(&r["outcome"]), text(&r["http_status"]),
+                                   text(&r["request_id"]), text(&r["client_request_id"])]);
+                    // Requests for the same trial that were retried, under the one that was kept.
+                    for a in r["earlier_attempts"].as_array().into_iter().flatten() {
+                        rows.push(vec![String::new(), "  earlier attempt".into(), String::new(), String::new(), String::new(), text(&a["http_status"]),
+                                       text(&a["request_id"]), text(&a["client_request_id"])]);
+                    }
+                }
+                if rows.is_empty() {
+                    println!("No trials match.");
+                } else {
+                    table(&["RESULT", "TEST", "RUN", "TRIAL", "OUTCOME", "HTTP", "REQUEST ID", "CLIENT REQUEST ID"], &rows);
+                    if list.iter().all(|r| r["request_id"].is_null() && r["client_request_id"].is_null()) {
+                        println!("\nNo ids here: these results were stored before strout-eval kept request ids, or come from the mock provider.");
+                    }
+                }
+            }
+        }
+
         Cmd::Result { id, part } => {
             let Json(v) = get_result(State(state.clone()), Path(id)).await.map_err(api_err)?;
             let r = &v["result"];
             let chosen = match part.as_deref() {
                 Some("verdict") => json!({ "outcome": r["outcome"], "expected_outcome": r["expected_outcome"], "success": r["success"], "score": r["score"],
+                                           "request_id": r["request_id"], "client_request_id": r["client_request_id"], "earlier_attempts": r["earlier_attempts"],
                                            "error": r["error"], "dropped_params": r["dropped_params"], "stages": r["stages"] }),
                 Some("output") => r["output"].clone(),
                 Some("test") => v["test"].clone(),
@@ -1075,6 +1157,15 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                 println!("{}  trial {}  run {}", text(&r["test_id"]), r["trial"].as_i64().unwrap_or(0) + 1, text(&v["run_id"]));
                 println!("outcome {} (expected {}), score {:.2}, {} ms, http {}", text(&r["outcome"]), text(&r["expected_outcome"]),
                          r["score"].as_f64().unwrap_or(0.0), text(&r["latency_ms"]), text(&r["http_status"]));
+                if let Some(id) = r["request_id"].as_str() {
+                    println!("request id {id}");
+                }
+                if let Some(id) = r["client_request_id"].as_str() {
+                    println!("client request id {id} (sent as X-Client-Request-Id)");
+                }
+                for a in r["earlier_attempts"].as_array().into_iter().flatten() {
+                    println!("earlier attempt: http {}, request id {}, client request id {}", text(&a["http_status"]), text(&a["request_id"]), text(&a["client_request_id"]));
+                }
                 if let Some(e) = r["error"].as_str() {
                     println!("error: {e}");
                 }
@@ -1098,6 +1189,18 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                 emit(&o);
             } else {
                 print_comparison(&o, by.as_deref());
+            }
+        }
+
+        Cmd::Rename { id, name } => {
+            let Json(v) = rename_evaluation(State(state.clone()), Path(id.clone()), Json(body(json!({ "name": name }))?)).await.map_err(api_err)?;
+            if json_out {
+                emit(&v);
+            } else {
+                match v["name"].as_str() {
+                    Some(n) => println!("{id} is now called \"{n}\"."),
+                    None => println!("{id} goes by its start time again."),
+                }
             }
         }
 

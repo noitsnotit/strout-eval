@@ -103,6 +103,9 @@ pub async fn call(test: &Value, model: &str, trial: u32, spec: &CallSpec) -> Nor
         latency_ms: latency,
         retry_after_s: None,
         unsupported_param: None,
+        // Made up, like everything else here, so the places that show a request id have something to show.
+        request_id: Some(format!("req_mock_{:012x}", r)),
+        client_request_id: None,
         request: json!({ "url": "mock://no-network", "body": { "model": model, "note": "Mock provider: nothing was sent." } }),
         response: json!({ "mock": true }),
     };

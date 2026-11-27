@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api, ago, compact, isActive, ms, pct } from "../api";
+import { api, ago, compact, evalName, isActive, ms, pct, stamp } from "../api";
 import { Empty, keyMatters, navigate, Notice, RunName, Status, Strip, usePolling } from "../ui";
 
-/** Home: every evaluation (one dataset, one or more models started together), newest first. */
+/** Home: every evaluation (one or more datasets, one or more models started together), newest first. */
 export function Runs() {
   const { data: runs, error, reload } = usePolling<any[]>(
     () => api.get("/runs"),
@@ -62,15 +62,34 @@ export function Runs() {
           {groups.map((g) => {
             const first = g.runs[0];
             const live = g.runs.some((r) => isActive(r.status));
+            const started = g.runs.map((r) => r.created_at).sort()[0];
+            const datasets: { name: string; version?: string; n_tests?: number }[] = first.config?.datasets ?? [{ name: first.dataset_name }];
+            const filter = first.config?.filter ?? {};
+            const narrowed = [...(filter.kinds ?? []), ...(filter.tags ?? [])];
             return (
               <section className="eval" key={g.id}>
                 <div className="eval-head">
-                  <a href={`#/eval/${g.id}`}>
-                    <b>{first.dataset_name}</b>
+                  <a href={`#/eval/${g.id}`} aria-describedby={`about-${g.id}`}>
+                    <b>{evalName(first.evaluation_name, started)}</b>
                     <span className="dim">
-                      {g.runs.length} {g.runs.length === 1 ? "run" : "runs"}, {first.config?.settings?.trials ?? "?"} trials, {ago(first.created_at)}
+                      {g.runs.length} {g.runs.length === 1 ? "run" : "runs"}, {datasets.length === 1 ? datasets[0].name : `${datasets.length} datasets`}, {ago(started)}
                     </span>
                   </a>
+                  {/* The details a short name leaves out, shown while the pointer or the keyboard focus is on it. */}
+                  <dl className="about" id={`about-${g.id}`} role="tooltip">
+                    <div><dt>Started</dt><dd className="num">{stamp(started)}</dd></div>
+                    <div>
+                      <dt title="With the number of tests in each">{datasets.length === 1 ? "Dataset" : "Datasets"}</dt>
+                      <dd className="about-list">
+                        {datasets.map((d) => (
+                          <span key={d.name}><span className="mono">{d.name}</span>{d.n_tests !== undefined && <small>{d.n_tests}</small>}</span>
+                        ))}
+                      </dd>
+                    </div>
+                    {narrowed.length > 0 && <div><dt>Only</dt><dd>{narrowed.join(", ")}</dd></div>}
+                    <div><dt>Trials</dt><dd>up to {first.config?.settings?.trials ?? "?"} per test</dd></div>
+                    <div><dt>Runs</dt><dd>{g.runs.map((r) => r.model).join(", ")}</dd></div>
+                  </dl>
                   {live && <span className="status st-running"><i />running</span>}
                   <button className="btn quiet tiny" onClick={() => removeGroup(g)}>
                     Delete

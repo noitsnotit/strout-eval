@@ -147,6 +147,10 @@ pub async fn execute(
                 spec.temperature = None;
             }
             let mut retries = 0u32;
+            // Requests that were made for this trial before the one whose answer is kept: retried ones, and one
+            // that was refused for a parameter. Their ids are kept so a provider can be asked about them too.
+            let mut earlier: Vec<Value> = Vec::new();
+            let attempt = |n: &providers::Normalized| json!({ "request_id": n.request_id, "client_request_id": n.client_request_id, "http_status": n.http_status, "error": n.error });
             let n = loop {
                 limiter.wait().await;
                 let n = if target.provider == "mock" {
@@ -158,12 +162,14 @@ pub async fn execute(
                 if settings.on_unsupported != "fail" && n.unsupported_param.as_deref() == Some("temperature") && spec.temperature.is_some() {
                     refused.lock().unwrap().insert("temperature".into());
                     spec.temperature = None;
+                    earlier.push(attempt(&n));
                     continue;
                 }
                 if n.class != Class::Retryable || retries >= settings.max_retries || cancel.load(Ordering::Relaxed) {
                     break n;
                 }
                 let backoff = n.retry_after_s.unwrap_or(0.0).max(0.5 * 2f64.powi(retries as i32)).min(30.0);
+                earlier.push(attempt(&n));
                 retries += 1;
                 tokio::time::sleep(Duration::from_secs_f64(backoff)).await;
             };
@@ -186,6 +192,9 @@ pub async fn execute(
                     "retries": retries,
                     "dropped_params": if asked_temperature && spec.temperature.is_none() { json!(["temperature"]) } else { json!([]) },
                     "http_status": n.http_status,
+                    "request_id": n.request_id,
+                    "client_request_id": n.client_request_id,
+                    "earlier_attempts": earlier,
                     "error": n.error,
                     "request": n.request,
                     "response": n.response,

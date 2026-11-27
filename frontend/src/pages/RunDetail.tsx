@@ -75,6 +75,23 @@ export function Inspector({ resultId, trials, run, onSelect, onClose }: { result
               <div><dt>HTTP</dt><dd>{r.http_status || "–"}</dd></div>
               <div><dt>Score</dt><dd>{r.score.toFixed(2)}</dd></div>
             </dl>
+            {(r.request_id || r.client_request_id || r.earlier_attempts?.length > 0) && (
+              <dl className="ids">
+                {r.request_id && <Id label="Request ID" hint="The provider's id for this request. Quote it when asking them to look into it." value={r.request_id} />}
+                {r.client_request_id && (
+                  <Id label="Client request ID" hint="Sent as X-Client-Request-Id. OpenAI can look a request up by it even when no response came back." value={r.client_request_id} />
+                )}
+                {(r.earlier_attempts ?? []).map((a: any, i: number) => (
+                  <Id
+                    key={i}
+                    label={`Attempt ${i + 1}`}
+                    hint={`An earlier request for this trial that was not kept${a.error ? `: ${a.error}` : "."}`}
+                    value={a.request_id ?? a.client_request_id}
+                    note={`HTTP ${a.http_status || "none"}${a.request_id ? "" : a.client_request_id ? ", client id" : ", no id returned"}`}
+                  />
+                ))}
+              </dl>
+            )}
             {r.error && <Notice kind="warn">{r.error}</Notice>}
             {r.dropped_params?.length > 0 && (
               <Notice kind="info">
@@ -173,5 +190,27 @@ export function Inspector({ resultId, trials, run, onSelect, onClose }: { result
         )}
       </div>
     </aside>
+  );
+}
+
+/** An id to copy and hand to the provider. */
+function Id({ label, hint, value, note }: { label: string; hint: string; value?: string | null; note?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div title={hint}>
+      <dt>{label}</dt>
+      <dd>
+        {value ? <span className="mono">{value}</span> : <span className="dim">–</span>}
+        {note && <small>{note}</small>}
+        {value && (
+          <button
+            className="btn quiet tiny"
+            onClick={() => navigator.clipboard?.writeText(value).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1200); })}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
+        )}
+      </dd>
+    </div>
   );
 }

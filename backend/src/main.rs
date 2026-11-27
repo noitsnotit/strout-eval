@@ -132,12 +132,14 @@ impl AppState {
              CREATE TABLE IF NOT EXISTS templates (
                id TEXT PRIMARY KEY, provider TEXT, name TEXT, params TEXT, models TEXT, created_at TEXT);
              CREATE TABLE IF NOT EXISTS provider_headers (
-               provider TEXT, name TEXT, value TEXT, PRIMARY KEY (provider, name));",
+               provider TEXT, name TEXT, value TEXT, PRIMARY KEY (provider, name));
+             CREATE TABLE IF NOT EXISTS evaluations (id TEXT PRIMARY KEY, name TEXT);",
         )
         .expect("create tables");
         let _ = conn.execute("ALTER TABLE templates ADD COLUMN headers TEXT", []);
         // Added after the first version; fails harmlessly when the column is already there.
         let _ = conn.execute("ALTER TABLE results ADD COLUMN dropped TEXT", []);
+        let _ = conn.execute("ALTER TABLE results ADD COLUMN request_id TEXT", []);
         let _ = conn.execute("ALTER TABLE runs ADD COLUMN heartbeat TEXT", []);
         // The web server and CLI commands can use this database at the same time. A run is only called
         // interrupted when the process that owned it has stopped reporting in.
@@ -168,8 +170,8 @@ impl AppState {
     fn insert_result(&self, run_id: &str, r: Value) {
         let db = self.db.lock().unwrap();
         let _ = db.execute(
-            "INSERT INTO results (run_id, test_id, trial, outcome, success, score, latency_ms, cold, input_tokens, output_tokens, retries, detail, created_at, dropped)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            "INSERT INTO results (run_id, test_id, trial, outcome, success, score, latency_ms, cold, input_tokens, output_tokens, retries, detail, created_at, dropped, request_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![
                 run_id,
                 r["test_id"].as_str(),
@@ -185,6 +187,7 @@ impl AppState {
                 r.to_string(),
                 now(),
                 r["dropped_params"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")).filter(|d| !d.is_empty()),
+                r["request_id"].as_str(),
             ],
         );
     }
@@ -711,6 +714,8 @@ struct CreateRuns {
     #[serde(default)]
     filter: FilterBody,
     judge: Option<TargetBody>,
+    /// What to call the evaluation. Without one it is shown as "Run at <when it started>".
+    name: Option<String>,
 }
 
 /// Turns one requested row into what the runner needs: the key, and the request parameters composed from
@@ -859,7 +864,12 @@ async fn create_runs(State(s): State<AppState>, Json(b): Json<CreateRuns>) -> Ap
     };
     let targets: Vec<Resolved> = b.targets.iter().map(|t| resolve_target(&s, t)).collect::<Result<_, _>>()?;
 
+    let name = clean_name(b.name.as_deref())?;
     let group_id = format!("grp_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    if let Some(n) = &name {
+        let db = s.db.lock().unwrap();
+        let _ = db.execute("INSERT INTO evaluations (id, name) VALUES (?1, ?2)", params![group_id, n]);
+    }
     let mut ids = Vec::new();
     for Resolved { target, key_name, effort, template, refused } in targets {
         let id = format!("run_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
@@ -891,7 +901,7 @@ async fn create_runs(State(s): State<AppState>, Json(b): Json<CreateRuns>) -> Ap
         tokio::spawn(runner::execute(s.clone(), id.clone(), target, judge.clone(), tests.clone(), b.settings.clone(), cancel, refused));
         ids.push(id);
     }
-    Ok(Json(json!({ "group_id": group_id, "run_ids": ids })))
+    Ok(Json(json!({ "group_id": group_id, "name": name, "run_ids": ids })))
 }
 
 fn percentile(sorted: &[i64], p: f64) -> Option<i64> {
@@ -953,10 +963,52 @@ fn summarize(db: &Connection, run_id: &str) -> Value {
     })
 }
 
+/// The name someone gave an evaluation, if they did.
+fn evaluation_name(db: &Connection, group: &str) -> Option<String> {
+    db.query_row("SELECT name FROM evaluations WHERE id=?1", [group], |r| r.get::<_, Option<String>>(0)).ok().flatten()
+}
+
+/// What an evaluation is called when nobody named it: when it was started, in local time.
+pub fn default_evaluation_name(created_at: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(created_at) {
+        Ok(t) => format!("Run at {}", t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")),
+        Err(_) => "Run".to_string(),
+    }
+}
+
+fn clean_name(name: Option<&str>) -> Result<Option<String>, ApiError> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    if name.is_some_and(|n| n.chars().count() > 80) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Keep the name to 80 characters."));
+    }
+    Ok(name.map(String::from))
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    /// Empty or missing goes back to the default name.
+    name: Option<String>,
+}
+
+/// Names an evaluation, or with an empty name goes back to "Run at <when it started>".
+async fn rename_evaluation(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult {
+    let name = clean_name(b.name.as_deref())?;
+    let db = s.db.lock().unwrap();
+    let known: i64 = db.query_row("SELECT count(*) FROM runs WHERE group_id=?1", [&id], |r| r.get(0)).unwrap_or(0);
+    if known == 0 {
+        return Err(fail(StatusCode::NOT_FOUND, "No evaluation with that id."));
+    }
+    db.execute("INSERT INTO evaluations (id, name) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET name=excluded.name", params![id, name])
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({ "id": id, "name": name })))
+}
+
 fn run_row(db: &Connection, r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let id: String = r.get("id")?;
+    let group: String = r.get("group_id")?;
     Ok(json!({
-        "id": id, "group_id": r.get::<_, String>("group_id")?, "dataset_id": r.get::<_, String>("dataset_id")?,
+        "id": id, "evaluation_name": evaluation_name(db, &group),
+        "group_id": group, "dataset_id": r.get::<_, String>("dataset_id")?,
         "dataset_name": r.get::<_, String>("dataset_name")?, "provider": r.get::<_, String>("provider")?,
         "model": r.get::<_, String>("model")?, "config": parse(r.get("config")?), "status": r.get::<_, String>("status")?,
         "total": r.get::<_, i64>("total")?, "created_at": r.get::<_, String>("created_at")?,
@@ -1033,11 +1085,75 @@ async fn delete_run(State(s): State<AppState>, Path(id): Path<String>) -> Json<V
     Json(json!({ "ok": true }))
 }
 
+/// The provider's request id of every call in an evaluation or in chosen runs, with the ids of calls that were
+/// retried: what to hand to OpenAI or Anthropic when a request needs looking into.
+/// `?group=` or `?runs=a,b` picks the runs. `?failed=1` keeps trials that did not succeed, `?outcome=a,b` keeps
+/// those outcomes, `?test=text` keeps tests whose id contains the text.
+async fn request_ids(State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let db = s.db.lock().unwrap();
+    let mut ids: Vec<String> = q.get("runs").map(|r| r.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
+    if let Some(g) = q.get("group") {
+        let mut st = db.prepare("SELECT id FROM runs WHERE group_id=?1 ORDER BY rowid").unwrap();
+        ids = st.query_map([g], |r| r.get::<_, String>(0)).unwrap().flatten().collect();
+    }
+    if ids.is_empty() {
+        return Err(fail(StatusCode::NOT_FOUND, "No runs found for this evaluation."));
+    }
+    let wanted: Vec<&str> = q.get("outcome").map(|o| o.split(',').filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let failed_only = q.get("failed").is_some_and(|f| f != "0" && f != "false");
+    let needle = q.get("test").map(|t| t.to_lowercase());
+    let mut out = Vec::new();
+    for id in &ids {
+        let run = db
+            .query_row("SELECT * FROM runs WHERE id=?1", [id], |r| run_row(&db, r))
+            .map_err(|_| fail(StatusCode::NOT_FOUND, format!("Run {id} not found.")))?;
+        // Only the small fields are pulled out of the stored detail, which also holds the whole request and response.
+        let mut st = db
+            .prepare(
+                "SELECT id, test_id, trial, outcome, success, latency_ms, request_id, created_at,
+                        json_extract(detail, '$.http_status'), json_extract(detail, '$.client_request_id'),
+                        json_extract(detail, '$.earlier_attempts'), json_extract(detail, '$.error')
+                 FROM results WHERE run_id=?1 ORDER BY test_id, trial",
+            )
+            .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let rows = st
+            .query_map([id], |r| {
+                Ok(json!({
+                    "result_id": r.get::<_, i64>(0)?, "test_id": r.get::<_, String>(1)?, "trial": r.get::<_, i64>(2)?,
+                    "outcome": r.get::<_, String>(3)?, "success": r.get::<_, bool>(4)?, "latency_ms": r.get::<_, i64>(5)?,
+                    "request_id": r.get::<_, Option<String>>(6)?, "finished_at": r.get::<_, Option<String>>(7)?,
+                    "http_status": r.get::<_, Option<i64>>(8)?, "client_request_id": r.get::<_, Option<String>>(9)?,
+                    "earlier_attempts": r.get::<_, Option<String>>(10)?.map(parse).filter(Value::is_array).unwrap_or(json!([])),
+                    "error": r.get::<_, Option<String>>(11)?,
+                    "run_id": id, "provider": run["provider"], "model": run["model"],
+                    "effort": run["config"]["effort"], "template": run["config"]["template"]["name"], "key": run["config"]["key_name"],
+                }))
+            })
+            .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        out.extend(rows.flatten().filter(|r| {
+            (!failed_only || r["success"] == false)
+                && (wanted.is_empty() || wanted.contains(&r["outcome"].as_str().unwrap_or("")))
+                && needle.as_ref().is_none_or(|n| r["test_id"].as_str().unwrap_or("").to_lowercase().contains(n))
+        }));
+    }
+    Ok(Json(json!(out)))
+}
+
 /// One row per test, one cell per run, with every trial in the cell.
 /// `?group=<id>` selects the runs that were started together; `?runs=a,b` picks any runs.
 async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let (runs, rows) = load_comparison(&s, &q)?;
-    Ok(Json(json!({ "runs": runs, "rows": rows })))
+    Ok(Json(json!({ "evaluation": evaluation_of(&runs), "runs": runs, "rows": rows })))
+}
+
+/// The evaluation a set of runs belongs to, when they all belong to the same one.
+fn evaluation_of(runs: &[Value]) -> Value {
+    let first = &runs[0];
+    if runs.iter().any(|r| r["group_id"] != first["group_id"]) {
+        return Value::Null;
+    }
+    let started = runs.iter().filter_map(|r| r["created_at"].as_str()).min().unwrap_or("");
+    json!({ "id": first["group_id"], "name": first["evaluation_name"], "default_name": default_evaluation_name(started), "created_at": started })
 }
 
 /// The comparison of the same runs, worked out: coverage, scorecard, head to head, curves over the run, breakdowns
@@ -1045,7 +1161,9 @@ async fn compare(State(s): State<AppState>, Query(q): Query<HashMap<String, Stri
 /// whenever the runs did not all answer the same tests. See overview.rs.
 async fn overview(State(s): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let (runs, rows) = load_comparison(&s, &q)?;
-    Ok(Json(overview::build(&runs, &rows, q.get("basis").map_or("auto", String::as_str))))
+    let mut o = overview::build(&runs, &rows, q.get("basis").map_or("auto", String::as_str));
+    o["evaluation"] = evaluation_of(&runs);
+    Ok(Json(o))
 }
 
 fn load_comparison(s: &AppState, q: &HashMap<String, String>) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
@@ -1081,13 +1199,13 @@ fn load_comparison(s: &AppState, q: &HashMap<String, String>) -> Result<(Vec<Val
             row["hashes"][id] = json!(format!("{}:{}", t["gen_hash"].as_str().unwrap_or(""), t["grade_hash"].as_str().unwrap_or("")));
         }
         let mut st = db
-            .prepare("SELECT id, test_id, trial, outcome, success, latency_ms, cold, input_tokens, output_tokens, created_at FROM results WHERE run_id=?1 ORDER BY trial")
+            .prepare("SELECT id, test_id, trial, outcome, success, latency_ms, cold, input_tokens, output_tokens, created_at, request_id FROM results WHERE run_id=?1 ORDER BY trial")
             .unwrap();
         let res: Vec<_> = st
             .query_map([id], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?,
                     r.get::<_, bool>(4)?, r.get::<_, i64>(5)?, r.get::<_, bool>(6)?,
-                    r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?))
+                    r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, Option<String>>(9)?, r.get::<_, Option<String>>(10)?))
             })
             .unwrap()
             .flatten()
@@ -1095,7 +1213,7 @@ fn load_comparison(s: &AppState, q: &HashMap<String, String>) -> Result<(Vec<Val
         // When each call finished, in milliseconds since the run started: the time axis of the overview charts.
         let millis = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp_millis());
         let origin = run["started_at"].as_str().and_then(millis).or_else(|| res.iter().filter_map(|r| r.9.as_deref().and_then(millis)).min());
-        for (rid, tid, trial, outcome, ok, lat, cold, tin, tout, created) in res {
+        for (rid, tid, trial, outcome, ok, lat, cold, tin, tout, created, request_id) in res {
             let at = created.as_deref().and_then(millis).zip(origin).map(|(c, o)| (c - o).max(0));
             if let Some(row) = rows.get_mut(&tid) {
                 let cell = &mut row["cells"][id];
@@ -1108,7 +1226,7 @@ fn load_comparison(s: &AppState, q: &HashMap<String, String>) -> Result<(Vec<Val
                 cell["outcomes"][&outcome] = json!(n + 1);
                 cell["trials"].as_array_mut().unwrap().push(
                     json!({ "id": rid, "trial": trial, "outcome": outcome, "success": ok, "latency_ms": lat, "cold": cold,
-                            "in": tin, "out": tout, "at": at }),
+                            "in": tin, "out": tout, "at": at, "request_id": request_id }),
                 );
             }
         }
@@ -1183,6 +1301,8 @@ async fn serve(state: AppState, addr: Option<String>, db: &str) {
         .route("/results/:id", get(get_result))
         .route("/compare", get(compare))
         .route("/overview", get(overview))
+        .route("/requests", get(request_ids))
+        .route("/evaluations/:id", put(rename_evaluation))
         .with_state(state);
 
     // The built UI lives next to the source it was compiled from, so `serve` works from any folder.

@@ -12,6 +12,7 @@ strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/cla
 strout-eval show grp_XXXX --json                # runs, per-test results, failures (with result ids)
 strout-eval compare grp_XXXX --json             # which run is better: coverage, results, latency, tokens, head to head
 strout-eval result 23 --part verdict            # why one trial got its outcome
+strout-eval requests grp_XXXX --failed --json   # provider request ids of the failed calls, to report a problem
 ```
 
 - Model spec: `provider/model[:effort[,effort...]][@template][#key[,key...]]`. Each effort and each key is a separate run.
@@ -23,6 +24,10 @@ strout-eval result 23 --part verdict            # why one trial got its outcome
 - When comparing runs, read `compare`, not the per-run totals of `show`. It measures results, latency and tokens on
   the tests every run answered (`--basis answered`, the default when the runs differ in what they answered) and
   reports coverage separately over every test. A run that was refused the hard schemas looks fast on raw totals.
+- To report a request to a provider, quote its `request_id` (`x-request-id` from OpenAI, `request-id` from
+  Anthropic). `requests` lists them for a whole evaluation, with the ids of retried calls under
+  `earlier_attempts`. When `request_id` is null because no response came back, OpenAI requests still have a
+  `client_request_id`, which was sent as `X-Client-Request-Id`.
 - Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Do not print them or write them to files.
 - Custom HTTP headers: `strout-eval headers set PROVIDER NAME VALUE`, or `-H 'Name: value'` on a template. Put
   secrets in the environment and refer to them as `${NAME}`; header values are stored as typed.

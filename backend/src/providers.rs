@@ -59,6 +59,12 @@ pub struct Normalized {
     pub retry_after_s: Option<f64>,
     /// Set when the provider rejected the request because the model does not accept this parameter.
     pub unsupported_param: Option<String>,
+    /// The id the provider gave this request, from the `x-request-id` (OpenAI) or `request-id` (Anthropic) response
+    /// header. It is what their support asks for when they look into a request.
+    pub request_id: Option<String>,
+    /// The id this runner gave the request, sent to OpenAI as `X-Client-Request-Id`. OpenAI can look a request up
+    /// by it even when no response came back, as after a timeout.
+    pub client_request_id: Option<String>,
     pub request: Value,
     pub response: Value,
 }
@@ -457,6 +463,13 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
         let req = http.post(format!("{base}/v1/responses")).bearer_auth(&target.api_key);
         (format!("{base}/v1/responses"), body, req)
     };
+    // Name the request for OpenAI, unless a custom header already does.
+    let client_request_id = (target.provider != "anthropic" && !target.headers.iter().any(|h| h.name.eq_ignore_ascii_case("x-client-request-id")))
+        .then(|| format!("strout-{}", uuid::Uuid::new_v4()));
+    let req = match &client_request_id {
+        Some(id) => req.header("X-Client-Request-Id", id),
+        None => req,
+    };
     let req = with_headers(req, &target.headers);
     let mut n = Normalized {
         class: Class::ApiError,
@@ -469,6 +482,8 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
         latency_ms: 0,
         retry_after_s: None,
         unsupported_param: None,
+        request_id: None,
+        client_request_id,
         // The key travels in a header and is never part of what gets stored. Custom headers are stored as typed,
         // with ${NAME} references left as references.
         request: match headers_shown(&target.headers) {
@@ -486,6 +501,12 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
         }
         Ok(resp) => {
             n.http_status = resp.status().as_u16();
+            // Each provider has its own header for it; a gateway in front may use the other one.
+            let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(String::from);
+            n.request_id = match target.provider.as_str() {
+                "anthropic" => header("request-id").or_else(|| header("x-request-id")),
+                _ => header("x-request-id").or_else(|| header("request-id")),
+            };
             n.retry_after_s = resp
                 .headers()
                 .get("retry-after")
@@ -498,6 +519,10 @@ pub async fn call(http: &reqwest::Client, target: &Target, spec: &CallSpec, time
                 }
                 Ok(text) => {
                     let parsed: Value = serde_json::from_str(&text).unwrap_or(json!({ "non_json_body": text }));
+                    // Anthropic repeats the id in the body of an error.
+                    if n.request_id.is_none() {
+                        n.request_id = parsed["request_id"].as_str().map(String::from);
+                    }
                     if target.provider == "anthropic" {
                         anthropic_parse(n.http_status, &parsed, &mut n);
                     } else {
@@ -566,7 +591,8 @@ mod tests {
     fn blank() -> Normalized {
         Normalized {
             class: Class::Ok, http_status: 0, text: None, tool_calls: vec![], error: None, input_tokens: None, output_tokens: None,
-            latency_ms: 0, retry_after_s: None, unsupported_param: None, request: Value::Null, response: Value::Null,
+            latency_ms: 0, retry_after_s: None, unsupported_param: None, request_id: None, client_request_id: None,
+            request: Value::Null, response: Value::Null,
         }
     }
 

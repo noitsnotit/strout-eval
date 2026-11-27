@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { api, compact, isActive, ms, OUTCOMES, OUTCOME_LABEL, pct } from "../api";
+import { api, evalName, isActive, ms, OUTCOMES, OUTCOME_LABEL, pct, stamp } from "../api";
 import { Dot, keyMatters, navigate, Notice, RunName, Segmented, Status, Strip, Tabs, Toggle, usePolling } from "../ui";
 import { Basis, BASIS_LABEL, Filters, inBasis, Overview } from "./Overview";
 import { Inspector } from "./RunDetail";
@@ -34,6 +34,8 @@ export function Matrix({ group, runs: runIds, selected, view }: { group?: string
   const [outcome, setOutcome] = useState<string | null>(null);
   const [dataset, setDataset] = useState("all");
   const [basis, setBasis] = useState<Basis>("all");
+  /** The name being typed while renaming; null when not renaming. */
+  const [draft, setDraft] = useState<string | null>(null);
   /** Open the Tests view on the tests behind a figure of the overview. */
   const show = (f: Filters) => {
     setQ(f.q ?? "");
@@ -103,6 +105,15 @@ export function Matrix({ group, runs: runIds, selected, view }: { group?: string
   const live = runs.some((r) => isActive(r.status));
   const settings = runs[0].config?.settings ?? {};
   const datasets = [...new Set(runs.map((r) => r.dataset_name))].join(", ");
+  /** The evaluation these runs belong to; null when runs from different evaluations were picked by hand. */
+  const ev: { id: string; name: string | null; created_at: string } | null = data.evaluation;
+  const title = ev ? evalName(ev.name, ev.created_at) : `Comparison of ${runs.length} runs`;
+  const rename = async () => {
+    if (!ev || draft === null) return;
+    await api.put(`/evaluations/${ev.id}`, { name: draft.trim() || null });
+    setDraft(null);
+    reload();
+  };
   const seenFamily = new Set<string>();
   const seenDataset = new Set<string>();
   const grouped = datasetNames.length > 1;
@@ -132,13 +143,28 @@ export function Matrix({ group, runs: runIds, selected, view }: { group?: string
     <div className={`page wide${sel ? " with-panel" : ""}`}>
       <a className="crumb" href="#/runs">Evaluations</a>
       <div className="head">
-        <h1>{datasets}</h1>
-        <span className="dim">
-          {runs.length} {runs.length === 1 ? "run" : "runs"}, {all.length} tests, up to {settings.trials} trials, {settings.concurrency} parallel,{" "}
-          {settings.rps ? `${settings.rps} req/s` : "no rate limit"}
-          {settings.strict === false ? ", non-strict baseline" : ""}
-          {runs[0].config?.judge ? `, judged by ${runs[0].config.judge.model}` : ", no judge"}
-        </span>
+        {draft === null ? (
+          <>
+            <h1>{title}</h1>
+            {ev && <button className="btn quiet tiny" onClick={() => setDraft(ev.name ?? "")}>Rename</button>}
+          </>
+        ) : (
+          <form className="rename" onSubmit={(e) => { e.preventDefault(); rename(); }}>
+            <input
+              className="input"
+              autoFocus
+              maxLength={80}
+              aria-label="Name of the evaluation"
+              placeholder={ev ? evalName(null, ev.created_at) : ""}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
+            />
+            <button className="btn primary" type="submit">Save</button>
+            <button className="btn quiet" type="button" onClick={() => setDraft(null)}>Cancel</button>
+            <small className="dim">Leave it empty to go back to the start time.</small>
+          </form>
+        )}
         <span className="grow" />
         {live && (
           <button className="btn" onClick={() => Promise.all(runs.filter((r) => isActive(r.status)).map((r) => api.post(`/runs/${r.id}/cancel`))).then(reload)}>
@@ -146,6 +172,13 @@ export function Matrix({ group, runs: runIds, selected, view }: { group?: string
           </button>
         )}
       </div>
+      <p className="dim eval-sub">
+        {ev && <>Started {stamp(ev.created_at)}. </>}
+        {datasets.includes(",") ? "Datasets" : "Dataset"}: {datasets}. {runs.length} {runs.length === 1 ? "run" : "runs"}, {all.length} tests, up to {settings.trials} trials,{" "}
+        {settings.concurrency} parallel, {settings.rps ? `${settings.rps} req/s` : "no rate limit"}
+        {settings.strict === false ? ", non-strict baseline" : ""}
+        {runs[0].config?.judge ? `, judged by ${runs[0].config.judge.model}` : ", no judge"}.
+      </p>
       {runs.some((r) => r.provider === "mock") && <Notice kind="info">Mock runs call no API. Their outputs are fabricated and say nothing about real models.</Notice>}
 
       <Tabs tabs={["Overview", "Tests"]} value={tab === "tests" ? "Tests" : "Overview"} onChange={(t) => navigate(link({ view: t === "Tests" ? "tests" : undefined }))} />

@@ -774,7 +774,7 @@ LADDERS = [
     ("enum_size", [10, 100, 250, 251, 500, 1000, 1001, 2000, 5000], enum_size, ["feature:enum"]),
     ("enum_total", [1000, 1001, 2000], enum_total, ["feature:enum"]),
     ("enum_chars", [12000, 15000, 15300, 30000], enum_chars, ["feature:enum"]),
-    ("name_chars", [60000, 110000, 130000, 240000], name_chars, ["feature:properties", "feature:property-names"]),
+    ("name_chars", [60000, 110000, 130000, 240000], name_chars, ["feature:properties", "feature:key-names"]),
     ("optional_count", [8, 16, 23, 24, 25, 32, 48], optional_count, ["feature:optional"]),
     ("optional_count_tool", [23, 24, 25], optional_count_tool, ["feature:optional"]),
     ("union_count", [4, 15, 16, 17, 24, 32], union_count, ["feature:nullable"]),
@@ -784,7 +784,7 @@ LADDERS = [
     ("defs_count", [10, 100, 1000], defs_count, ["feature:$ref"]),
     ("recursion_depth", [3, 10, 25, 100], recursion_depth, ["feature:recursion", "feature:$ref"]),
     ("tool_count", [5, 10, 19, 20, 21, 40, 64, 128, 129, 256], tool_count, ["feature:tool-count"]),
-    ("tool_count_nonstrict", [20, 21, 64, 128, 256], tool_count_nonstrict, ["feature:tool-count", "feature:non-strict"]),
+    ("tool_count_nonstrict", [20, 21, 64, 128, 256], tool_count_nonstrict, ["feature:tool-count"]),
     ("tool_name_length", [32, 64, 65, 128, 129, 256], tool_name_length, ["feature:tool-name"]),
     ("description_length", [1000, 1024, 1025, 4096, 32768, 200000], description_length, ["feature:description"]),
     ("schema_bytes", [10000, 100000, 500000, 1000000], schema_bytes, ["feature:description", "feature:schema-size"]),
@@ -842,7 +842,18 @@ def make_test(dimension, value, width, tags, rung):
         grading["checks"] = [{"type": "exact", "expected": rung["answer"]}]
         size = len(dumps(rung["schema"]))
     test["grading"] = grading
+    test["tags"] = test["tags"] + strict_tags(test)
     return test, size, budget
+
+
+def strict_tags(test):
+    """The `strict:` tag states a fact about the request, so it is derived from it: `strict:off` when
+    nothing is sent for enforcement, `strict:mixed` when only some of the schemas are."""
+    default = test.get("request", {}).get("strict", True)
+    flags = ([default] if "output_schema" in test else []) + [t.get("strict", default) for t in test.get("tools", [])]
+    if not any(flags):
+        return ["strict:off"]
+    return ["strict:mixed"] if len(set(flags)) == 2 else []
 
 
 def main():

@@ -1475,7 +1475,8 @@ tests:
     family: multi-label-tags
     variant: canonical
     description: An article with six applicable topics, two negated topics and several parent tags must be tagged with the five most specific tags that come first, under native uniqueItems and maxItems.
-    tags: ["task:classification", "path:output", "feature:enum", "feature:array-bounds", "feature:unique-items", "feature:$ref"]
+    tags: ["task:classification", "path:output", "feature:enum", "feature:array-bounds", "feature:uniqueItems",
+      "feature:$ref"]
     input: &tags_input
       system: |-
         You tag business and technology news for a newsroom archive. Choose tags for the article in the user message from the taxonomy below. Indentation shows parent and child tags.

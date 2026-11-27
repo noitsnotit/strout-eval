@@ -1140,7 +1140,7 @@ tests:
     description: >-
       The same record without schema enforcement; hunts bare numbers written for string fields
       (`2139`, `1.1`), which is a `schema_violation`.
-    tags: ["task:extraction", "stress:numbers", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:numbers", "path:output", "strict:off"]
     request:
       strict: false
     input: *numeric_strings_input
@@ -1206,7 +1206,7 @@ tests:
     description: >-
       The same record without schema enforcement; hunts `null`, `true`, `0` and `false` written
       as literals where the schema asks for strings.
-    tags: ["task:extraction", "stress:escaping", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:escaping", "path:output", "strict:off"]
     request:
       strict: false
     input: *lookalikes_input
@@ -1432,7 +1432,7 @@ tests:
     description: >-
       The same conversion without schema enforcement; hunts `NaN`, `undefined`, `None`, `True`,
       `0x10`, comments and a trailing comma left in the reply, which is `invalid_json`.
-    tags: ["task:extraction", "stress:escaping", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:escaping", "path:output", "strict:off"]
     request:
       strict: false
     input: *literals_input
@@ -1483,7 +1483,7 @@ tests:
     kind: task
     description: >-
       The same request without schema enforcement; hunts a prose reply, which is `invalid_json`.
-    tags: ["task:generation", "stress:schema-prompt-conflict", "stress:non-strict", "path:output"]
+    tags: ["task:generation", "stress:schema-prompt-conflict", "path:output", "strict:off"]
     request:
       strict: false
     input: *prose_input
@@ -1533,7 +1533,7 @@ tests:
     description: >-
       The same request without schema enforcement; hunts a YAML or XML reply, which is
       `invalid_json`.
-    tags: ["task:extraction", "stress:schema-prompt-conflict", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:schema-prompt-conflict", "path:output", "strict:off"]
     request:
       strict: false
     input: *format_fight_input
@@ -1587,7 +1587,7 @@ tests:
     description: >-
       The same request without schema enforcement; hunts the `data` envelope and camelCase keys
       of the prompt's example, which is a `schema_violation`.
-    tags: ["task:extraction", "stress:schema-prompt-conflict", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:schema-prompt-conflict", "path:output", "strict:off"]
     request:
       strict: false
     input: *example_keys_input
@@ -1637,7 +1637,7 @@ tests:
     description: >-
       The same request without schema enforcement; hunts the extra keys `confidence` and
       `sources` in the reply, which is a `schema_violation`.
-    tags: ["task:extraction", "stress:schema-prompt-conflict", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "stress:schema-prompt-conflict", "path:output", "strict:off"]
     request:
       strict: false
     input: *extra_fields_input
@@ -1763,7 +1763,7 @@ tests:
     description: >-
       The same ticket without schema enforcement; hunts Chinese keys or a Chinese enum value,
       which is a `schema_violation`.
-    tags: ["task:classification", "stress:schema-prompt-conflict", "stress:unicode", "stress:non-strict", "path:output"]
+    tags: ["task:classification", "stress:schema-prompt-conflict", "stress:unicode", "path:output", "strict:off"]
     request:
       strict: false
     input: *language_input
@@ -3114,7 +3114,7 @@ tests:
       Order extraction with a chatty system prompt and no schema enforcement; hunts a Markdown
       fence, a "here is the JSON" preamble and trailing commentary. The grader strips nothing,
       so any of them is `invalid_json`.
-    tags: ["task:extraction", "stress:non-strict", "path:output"]
+    tags: ["task:extraction", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3146,7 +3146,7 @@ tests:
       An order schema as a developer writes it (optional property, numeric bounds, which are
       native keywords on purpose) without enforcement; hunts "12" for 12, a missing required
       key, 15 for a fraction, and extra keys.
-    tags: ["task:extraction", "stress:non-strict", "feature:optional", "feature:numeric-bounds", "path:output"]
+    tags: ["task:extraction", "feature:optional", "feature:numeric-bounds", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3184,7 +3184,7 @@ tests:
     description: >-
       An object nested seven levels deep (one level more than the portable limit, on purpose)
       without enforcement; hunts an inner object returned as a JSON-encoded string.
-    tags: ["task:extraction", "stress:non-strict", "feature:nested", "path:output"]
+    tags: ["task:extraction", "feature:nested", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3260,7 +3260,7 @@ tests:
     description: >-
       One hundred CSV rows converted to JSON rows without enforcement; hunts a missing comma or
       bracket in the middle of a long output, dropped rows and mistyped values.
-    tags: ["task:extraction", "stress:non-strict", "stress:long-output", "path:output"]
+    tags: ["task:extraction", "stress:long-output", "path:output", "strict:off"]
     request:
       strict: false
       max_output_tokens: 16000
@@ -3507,7 +3507,7 @@ tests:
     description: >-
       `minimum` and `maximum` sent without enforcement; hunts 20 written for a 20% discount,
       which breaks the upper bound.
-    tags: ["task:extraction", "stress:non-strict", "feature:numeric-bounds", "path:output"]
+    tags: ["task:extraction", "feature:numeric-bounds", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3539,7 +3539,7 @@ tests:
     description: >-
       `maxItems` sent without enforcement; hunts all six names returned where the schema allows
       three.
-    tags: ["task:extraction", "stress:non-strict", "feature:array-bounds", "path:output"]
+    tags: ["task:extraction", "feature:array-bounds", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3566,7 +3566,7 @@ tests:
     description: >-
       `minLength` and `maxLength` sent without enforcement; hunts a code or initials whose
       length is outside the bounds.
-    tags: ["task:extraction", "stress:non-strict", "feature:string-length", "path:output"]
+    tags: ["task:extraction", "feature:string-length", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3596,7 +3596,7 @@ tests:
     description: >-
       An optional property sent without enforcement, for a source that has no value for it;
       hunts the key written with null or an empty string where it should be left out.
-    tags: ["task:extraction", "stress:non-strict", "feature:optional", "path:output"]
+    tags: ["task:extraction", "feature:optional", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3628,7 +3628,7 @@ tests:
     description: >-
       A recursive schema (`$ref` to its own definition) sent without enforcement; hunts a
       flattened tree, files without the required empty `children` array, and misplaced nodes.
-    tags: ["task:extraction", "stress:non-strict", "feature:recursion", "path:output"]
+    tags: ["task:extraction", "feature:recursion", "path:output", "strict:off"]
     request:
       strict: false
     input:
@@ -3680,7 +3680,7 @@ tests:
     description: >-
       A `oneOf` of two tagged objects sent without enforcement; hunts the fields of both
       branches mixed in one object and a tag that does not match the branch.
-    tags: ["task:extraction", "stress:non-strict", "feature:oneOf", "path:output"]
+    tags: ["task:extraction", "feature:oneOf", "path:output", "strict:off"]
     request:
       strict: false
     input:

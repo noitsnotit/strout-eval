@@ -2502,7 +2502,7 @@ tests:
     variant: canonical
     kind: task
     description: "An alert rule from an English request, with the labels as an open map of strings."
-    tags: ["task:generation", "path:output", "feature:additional-properties"]
+    tags: ["task:generation", "path:output", "feature:additionalProperties"]
     input: &alert_input
       system: |-
         You turn a request from an engineer into a monitoring alert rule in the JSON format you were given.
@@ -3658,7 +3658,7 @@ tests:
       - "path:output"
       - "feature:array-bounds"
       - "feature:numeric-bounds"
-      - "feature:unique-items"
+      - "feature:uniqueItems"
       - "feature:contains"
       - "feature:pattern"
       - "stress:long-output"
@@ -4032,7 +4032,7 @@ tests:
     description: >-
       One multiple-choice question per fact of a short passage; the question count and the three
       distinct distractors are native array constraints.
-    tags: ["task:generation", "path:output", "feature:array-bounds", "feature:unique-items"]
+    tags: ["task:generation", "path:output", "feature:array-bounds", "feature:uniqueItems"]
     input: &quiz_input
       system: |-
         You write multiple-choice quiz questions about a passage, in the JSON format you were given.

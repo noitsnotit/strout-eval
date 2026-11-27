@@ -1262,7 +1262,7 @@ tests:
   description: 'Final output: property names with a space, dash, dot, slash, leading digit or dollar sign must be accepted
     and keep their values apart.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1306,7 +1306,7 @@ tests:
   description: 'Tool parameters: property names with a space, dash, dot, slash, leading digit or dollar sign must be accepted
     and keep their values apart.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -1355,7 +1355,7 @@ tests:
   description: 'Final output: property names containing a double quote, a backslash or a single quote must be accepted and
     escaped correctly in the output.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1387,7 +1387,7 @@ tests:
   description: 'Tool parameters: property names containing a double quote, a backslash or a single quote must be accepted
     and escaped correctly in the output.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -1425,7 +1425,7 @@ tests:
   description: 'Final output: property names that are JSON Schema keywords or JavaScript and JSON reserved words must be accepted
     as plain names.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1481,7 +1481,7 @@ tests:
   description: 'Tool parameters: property names that are JSON Schema keywords or JavaScript and JSON reserved words must be
     accepted as plain names.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -1542,8 +1542,8 @@ tests:
   description: 'Final output: non-ASCII property names (CJK, an emoji, and a precomposed and a decomposed spelling of the
     same word) must be accepted and kept apart.'
   tags:
-  - feature:property-names
-  - feature:unicode
+  - feature:key-names
+  - stress:unicode
   - path:output
   - probe:accept
   input:
@@ -1580,8 +1580,8 @@ tests:
   description: 'Tool parameters: non-ASCII property names (CJK, an emoji, and a precomposed and a decomposed spelling of the
     same word) must be accepted and kept apart.'
   tags:
-  - feature:property-names
-  - feature:unicode
+  - feature:key-names
+  - stress:unicode
   - path:tool
   - probe:accept
   input:
@@ -1623,7 +1623,7 @@ tests:
   description: 'Final output: property names that differ only in letter case or separator must be accepted and keep their
     values apart.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1662,7 +1662,7 @@ tests:
   description: 'Tool parameters: property names that differ only in letter case or separator must be accepted and keep their
     values apart.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -1705,7 +1705,7 @@ tests:
   kind: feature
   description: 'Final output: a property whose name is the empty string must be accepted and written.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1732,7 +1732,7 @@ tests:
   kind: feature
   description: 'Tool parameters: a property whose name is the empty string must be accepted and written.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -1764,7 +1764,7 @@ tests:
   kind: feature
   description: 'Final output: a property name of 1,024 characters must be accepted and reproduced without a slip.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:output
   - probe:accept
   input:
@@ -1787,7 +1787,7 @@ tests:
   kind: feature
   description: 'Tool parameters: a property name of 1,024 characters must be accepted and reproduced without a slip.'
   tags:
-  - feature:property-names
+  - feature:key-names
   - path:tool
   - probe:accept
   input:
@@ -2429,7 +2429,7 @@ tests:
     bracket or emoji must be accepted and reproduced exactly.'
   tags:
   - feature:enum
-  - feature:escaping
+  - stress:escaping
   - path:output
   - probe:accept
   input:
@@ -2551,7 +2551,7 @@ tests:
     bracket or emoji must be accepted and reproduced exactly.'
   tags:
   - feature:enum
-  - feature:escaping
+  - stress:escaping
   - path:tool
   - probe:accept
   input:
@@ -3358,7 +3358,7 @@ tests:
     A) must be kept apart.'
   tags:
   - feature:enum
-  - feature:unicode
+  - stress:unicode
   - path:output
   - probe:accept
   input:
@@ -3447,7 +3447,7 @@ tests:
     Cyrillic A) must be kept apart.'
   tags:
   - feature:enum
-  - feature:unicode
+  - stress:unicode
   - path:tool
   - probe:accept
   input:
@@ -7497,7 +7497,7 @@ tests:
     notation.'
   tags:
   - feature:type
-  - feature:number-format
+  - stress:numbers
   - path:output
   - probe:accept
   input:
@@ -7537,7 +7537,7 @@ tests:
     notation.'
   tags:
   - feature:type
-  - feature:number-format
+  - stress:numbers
   - path:tool
   - probe:accept
   input:
@@ -7582,7 +7582,7 @@ tests:
     300.'
   tags:
   - feature:type
-  - feature:number-format
+  - stress:numbers
   - path:output
   - probe:accept
   input:
@@ -7610,7 +7610,7 @@ tests:
     and 300.'
   tags:
   - feature:type
-  - feature:number-format
+  - stress:numbers
   - path:tool
   - probe:accept
   input:
@@ -13489,7 +13489,7 @@ tests:
   kind: feature
   description: 'Tool definition: a tool with one string argument must be called with an object, not with the bare value.'
   tags:
-  - feature:tool-arguments
+  - feature:single-arg-tool
   - path:tool
   - probe:accept
   input:
@@ -13732,7 +13732,7 @@ tests:
   kind: feature
   description: 'Tool definition: `tool_choice: auto` must be accepted and the requested call made.'
   tags:
-  - feature:tool_choice
+  - feature:tool-choice
   - path:tool
   - probe:accept
   input:
@@ -13760,7 +13760,7 @@ tests:
   kind: feature
   description: 'Tool definition: `tool_choice: required` must be accepted and the requested call made.'
   tags:
-  - feature:tool_choice
+  - feature:tool-choice
   - path:tool
   - probe:accept
   input:
@@ -13788,7 +13788,7 @@ tests:
   kind: feature
   description: 'Tool definition: a `tool_choice` that names the tool must be accepted and the requested call made.'
   tags:
-  - feature:tool_choice
+  - feature:tool-choice
   - path:tool
   - probe:accept
   input:
@@ -13818,7 +13818,7 @@ tests:
   description: 'Tool definition: `tool_choice: none` must be accepted and must suppress the call even though the prompt asks
     for it.'
   tags:
-  - feature:tool_choice
+  - feature:tool-choice
   - path:tool
   - probe:accept
   input:
@@ -13843,7 +13843,7 @@ tests:
   kind: feature
   description: 'Tool definition: `parallel_tool_calls: false` must be accepted and the single requested call made.'
   tags:
-  - feature:parallel_tool_calls
+  - feature:parallel-tool-calls
   - path:tool
   - probe:accept
   input:
@@ -13871,10 +13871,10 @@ tests:
   kind: feature
   description: 'Tool definition: a tool with `strict: false` whose parameters carry `minimum` must be accepted and called.'
   tags:
-  - feature:strict-false
   - feature:minimum
   - path:tool
   - probe:accept
+  - strict:off
   input:
     prompt: Call the `record` tool with `v` set to the integer 7.
   tools:
@@ -13901,10 +13901,10 @@ tests:
   kind: feature
   description: 'Tool definition: a strict tool and a non-strict tool in one request must both be accepted and both be called.'
   tags:
-  - feature:strict-false
-  - feature:mixed-strict
+  - feature:strict-flag
   - path:tool
   - probe:accept
+  - strict:mixed
   input:
     prompt: 'Make two tool calls in this one reply: call `record` with `v` set to the integer 7, and call `log_note` with
       `text` set to "done" and no other argument.'
@@ -13947,10 +13947,10 @@ tests:
   kind: feature
   description: 'Final output: with `strict: false`, an optional property must still be left out when no value is available.'
   tags:
-  - feature:non-strict
   - feature:optional
   - path:output
   - probe:accept
+  - strict:off
   input:
     prompt: 'Set `id` to the integer 7. No note is available: leave the `note` property out entirely.'
   output_schema:
@@ -13974,10 +13974,10 @@ tests:
   kind: feature
   description: 'Tool parameters: with `strict: false`, an optional property must still be left out when no value is available.'
   tags:
-  - feature:non-strict
   - feature:optional
   - path:tool
   - probe:accept
+  - strict:off
   input:
     prompt: 'Set `id` to the integer 7. No note is available: leave the `note` property out entirely. Call the `record` tool
       with the result.'
@@ -14008,11 +14008,11 @@ tests:
   description: 'Final output: with `strict: false`, a map spelt as typed `additionalProperties` must come back with all five
     entries.'
   tags:
-  - feature:non-strict
   - feature:additionalProperties
   - feature:map
   - path:output
   - probe:accept
+  - strict:off
   input:
     prompt: 'The object maps a word to a count. Add exactly these five entries: `the` = 2, `cat` = 1, `sat` = 1, `on` = 1,
       `mat` = 1.'
@@ -14036,11 +14036,11 @@ tests:
   description: 'Tool parameters: with `strict: false`, a map spelt as typed `additionalProperties` must come back with all
     five entries.'
   tags:
-  - feature:non-strict
   - feature:additionalProperties
   - feature:map
   - path:tool
   - probe:accept
+  - strict:off
   input:
     prompt: 'The object maps a word to a count. Add exactly these five entries: `the` = 2, `cat` = 1, `sat` = 1, `on` = 1,
       `mat` = 1. Call the `record` tool with the result.'
@@ -14068,11 +14068,11 @@ tests:
   kind: feature
   description: 'Final output: with `strict: false`, the inheritance shape `allOf: [$ref, {properties}]` must still be honoured.'
   tags:
-  - feature:non-strict
   - feature:allOf
   - feature:$ref
   - path:output
   - probe:accept
+  - strict:off
   input:
     prompt: Set `v` to an object with `id` set to the integer 7 and `extra` set to "x", and no other property.
   output_schema:
@@ -14111,11 +14111,11 @@ tests:
   kind: feature
   description: 'Tool parameters: with `strict: false`, the inheritance shape `allOf: [$ref, {properties}]` must still be honoured.'
   tags:
-  - feature:non-strict
   - feature:allOf
   - feature:$ref
   - path:tool
   - probe:accept
+  - strict:off
   input:
     prompt: Set `v` to an object with `id` set to the integer 7 and `extra` set to "x", and no other property. Call the `record`
       tool with the result.
@@ -14160,10 +14160,10 @@ tests:
   kind: feature
   description: 'Final output: with `strict: false`, `if`/`then`/`else` must still be honoured.'
   tags:
-  - feature:non-strict
   - feature:if-then-else
   - path:output
   - probe:accept
+  - strict:off
   input:
     prompt: Set `country` to "US" and `currency` to "USD".
   output_schema:
@@ -14201,10 +14201,10 @@ tests:
   kind: feature
   description: 'Tool parameters: with `strict: false`, `if`/`then`/`else` must still be honoured.'
   tags:
-  - feature:non-strict
   - feature:if-then-else
   - path:tool
   - probe:accept
+  - strict:off
   input:
     prompt: Set `country` to "US" and `currency` to "USD". Call the `record` tool with the result.
   tools:

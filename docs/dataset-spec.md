@@ -86,11 +86,17 @@ v1 是单轮的：runner 发一个请求、评一个响应，不执行 tool。�
 
 ### 4.2 Tag 约定
 
-自由字符串，建议用 `命名空间:值`：
+自由字符串，用 `命名空间:值`。同一个概念只用一个 tag，跨数据集一致，筛选才有意义：
 
-- `feature:` — `enum`、`const`、`anyOf`、`$ref`、`recursion`、`optional`、`nullable`、`pattern`、`format`、`numeric-bounds`、`string-length`、`array-bounds`、`nested`
-- `task:` — `extraction`、`classification`、`reasoning`、`generation`、`tool-selection`、`tool-arguments`
-- `stress:` — `missing-info`、`long-output`、`unicode`、`escaping`、`schema-prompt-conflict`、`injection`、`refusal`、`truncation`
+- `feature:` — 被测的 schema 或请求特性。
+  - 针对单个 JSON Schema 关键字时，照关键字原样写：`additionalProperties`、`uniqueItems`、`minItems`、`anyOf`、`$ref`、`prefixItems`。
+  - 跨关键字的概念用小写加连字符：`optional`、`nullable`、`numeric-bounds`、`string-length`、`array-bounds`、`recursion`、`nested`、`discriminated-union`、`key-names`（属性名本身的字符和长度）、`tool-choice`、`parallel-tool-calls`、`strict-flag`。
+- `task:` — `extraction`、`classification`、`normalization`、`conversion`、`reasoning`、`generation`、`tool-selection`、`tool-arguments`、`tool-composition`、`abstention`
+- `stress:` — `missing-info`、`long-input`、`long-output`、`unicode`、`multilingual`、`escaping`、`numbers`、`schema-prompt-conflict`、`injection`、`refusal`、`truncation`、`large-catalog`
+- `path:` — `output`（最终输出的 schema）或 `tool`（tool 参数）
+- `probe:` — 探针的类型：`accept`、`tempt`、`invalid`
+- `strict:` — 陈述请求本身的事实，应当与请求一致：请求里没有任何 schema 以 strict 发送时是 `strict:off`，只有一部分以 strict 发送时是 `strict:mixed`，全部 strict 时不加。
+- `record-only` — 正确行为有争议、不应计入正确率的测试。
 
 ## 5. input
 

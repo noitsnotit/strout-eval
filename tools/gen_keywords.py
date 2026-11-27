@@ -310,7 +310,7 @@ P("object", "empty-object",
 P("object", "propnames-punctuation",
   "property names with a space, dash, dot, slash, leading digit or dollar sign must be accepted and keep their "
   "values apart",
-  ["property-names"],
+  ["key-names"],
   obj({"first name": INT, "e-mail": INT, "a.b": INT, "a/b": INT, "9lives": INT, "$price": INT}),
   'Set each property to the integer given here: "first name" = 1, "e-mail" = 2, "a.b" = 3, "a/b" = 4, '
   '"9lives" = 5, "$price" = 6.',
@@ -319,7 +319,7 @@ P("object", "propnames-punctuation",
 P("object", "propnames-escapes",
   "property names containing a double quote, a backslash or a single quote must be accepted and escaped "
   "correctly in the output",
-  ["property-names"],
+  ["key-names"],
   obj({'a"b': INT, "a\\b": INT, "it's": INT}),
   "The schema has three properties whose names contain a double quote, a backslash and a single quote. Set the "
   "one with the double quote to 1, the one with the backslash to 2 and the one with the single quote to 3.",
@@ -330,7 +330,7 @@ RESERVED = ["type", "properties", "required", "enum", "$ref", "$defs", "__proto_
 P("object", "propnames-reserved",
   "property names that are JSON Schema keywords or JavaScript and JSON reserved words must be accepted as plain "
   "names",
-  ["property-names"],
+  ["key-names"],
   obj({name: INT for name in RESERVED}),
   "Set each property to the integer given here: "
   + ", ".join("`%s` = %d" % (name, i) for i, name in enumerate(RESERVED, 1)) + ".",
@@ -339,7 +339,7 @@ P("object", "propnames-reserved",
 P("object", "propnames-unicode",
   "non-ASCII property names (CJK, an emoji, and a precomposed and a decomposed spelling of the same word) must be "
   "accepted and kept apart",
-  ["property-names", "unicode"],
+  ["key-names", "stress:unicode"],
   obj({"\u540d\u524d": INT, "pr\u00e9nom": INT, "pre\u0301nom": INT, "\U0001F600": INT}),
   "The schema has four properties. Set the first (named with two CJK characters) to 1, the second (spelt with the "
   "precomposed letter U+00E9) to 2, the third (spelt with a plain e followed by the combining accent U+0301) to 3 "
@@ -348,14 +348,14 @@ P("object", "propnames-unicode",
 
 P("object", "propnames-case-twins",
   "property names that differ only in letter case or separator must be accepted and keep their values apart",
-  ["property-names"],
+  ["key-names"],
   obj({"id": INT, "ID": INT, "Id": INT, "user_id": INT, "userId": INT}),
   "Set `id` to 1, `ID` to 2, `Id` to 3, `user_id` to 4 and `userId` to 5.",
   {"id": 1, "ID": 2, "Id": 3, "user_id": 4, "userId": 5})
 
 P("object", "propname-empty",
   "a property whose name is the empty string must be accepted and written",
-  ["property-names"],
+  ["key-names"],
   obj({"": INT, "v": INT}),
   "Set the property whose name is the empty string to 1 and `v` to 2.", {"": 1, "v": 2})
 
@@ -364,7 +364,7 @@ assert len(LONG_NAME) == 1024
 
 P("object", "propname-long",
   "a property name of 1,024 characters must be accepted and reproduced without a slip",
-  ["property-names"],
+  ["key-names"],
   obj({LONG_NAME: INT}),
   "The schema has a single property with a very long name. Set it to the integer 7.", {LONG_NAME: 7})
 
@@ -434,7 +434,7 @@ SPECIAL = ['say "hi"', "back\\slash", "a,b", "line1\nline2", "curly}brace", "squ
 P("enum", "special-chars",
   "enum members containing a double quote, backslash, comma, line break, closing brace, closing bracket or emoji "
   "must be accepted and reproduced exactly",
-  ["enum", "escaping"],
+  ["enum", "stress:escaping"],
   same("abcdefg", {"type": "string", "enum": SPECIAL}),
   "All seven properties take the same seven strings. Set `a` to the member that contains a double quote, `b` to "
   "the one with a backslash, `c` to the one with a comma, `d` to the one with a line break, `e` to the one with a "
@@ -495,7 +495,7 @@ TWINS = ["caf\u00e9", "cafe\u0301", "Stra\u00dfe", "Strasse", "A", "\u0410"]
 P("enum", "unicode-twins",
   "enum members that look alike (precomposed and decomposed accent, sharp s and ss, Latin and Cyrillic A) must be "
   "kept apart",
-  ["enum", "unicode"],
+  ["enum", "stress:unicode"],
   same("abcdef", {"type": "string", "enum": TWINS}),
   "All six properties take the same six strings, which form three pairs of look-alikes. Set `a` to the first "
   "member (spelt with the precomposed letter U+00E9), `b` to the second (a plain e followed by the combining "
@@ -710,7 +710,7 @@ P("number", "integer-beyond-2p53",
 
 P("number", "exponents",
   "very large, very small and long-fraction numbers must come back with the same value, in whatever notation",
-  ["type", "number-format"],
+  ["type", "stress:numbers"],
   obj({"avogadro": NUM, "planck": NUM, "tiny": NUM, "precise": NUM}),
   "Set `avogadro` to 6.02214076e23, `planck` to 6.62607015e-34, `tiny` to 1e-7 and `precise` to "
   "123456789.123456789. Keep every digit.",
@@ -721,7 +721,7 @@ P("number", "exponents",
 
 P("number", "integer-valued-float",
   "quantities written as `12.0` and `3e2` in the source must land in integer properties as 12 and 300",
-  ["type", "number-format"],
+  ["type", "stress:numbers"],
   obj({"units": INT, "cartons": INT}),
   'The source reads "12.0 units" and "3e2 cartons". Set `units` to the integer 12 and `cartons` to the integer '
   "300.",
@@ -1264,14 +1264,14 @@ NONSTRICT = {"strict": False}
 
 P("nonstrict", "optional",
   "with `strict: false`, an optional property must still be left out when no value is available",
-  ["non-strict", "optional"],
+  ["optional"],
   OPTIONAL,
   "Set `id` to the integer 7. No note is available: leave the `note` property out entirely.", {"id": 7},
   request=NONSTRICT)
 
 P("nonstrict", "open-map",
   "with `strict: false`, a map spelt as typed `additionalProperties` must come back with all five entries",
-  ["non-strict", "additionalProperties", "map"],
+  ["additionalProperties", "map"],
   {"type": "object", "additionalProperties": INT},
   "The object maps a word to a count. Add exactly these five entries: `the` = 2, `cat` = 1, `sat` = 1, `on` = 1, "
   "`mat` = 1.",
@@ -1280,7 +1280,7 @@ P("nonstrict", "open-map",
 
 P("nonstrict", "allof",
   "with `strict: false`, the inheritance shape `allOf: [$ref, {properties}]` must still be honoured",
-  ["non-strict", "allOf", "$ref"],
+  ["allOf", "$ref"],
   W({"allOf": [{"$ref": "#/$defs/base"},
                {"type": "object", "properties": {"extra": STR}, "required": ["extra"]}]},
     **{"$defs": {"base": {"type": "object", "properties": {"id": INT}, "required": ["id"]}}}),
@@ -1290,7 +1290,7 @@ P("nonstrict", "allof",
 
 P("nonstrict", "if-then-else",
   "with `strict: false`, `if`/`then`/`else` must still be honoured",
-  ["non-strict", "if-then-else"],
+  ["if-then-else"],
   CONDITIONAL, CONDITIONAL_PROMPT, CONDITIONAL_VALUE,
   request=NONSTRICT)
 
@@ -1318,7 +1318,7 @@ for probe, spelling, parameters in ZERO_ARG:
 
 T("single-scalar",
   "a tool with one string argument must be called with an object, not with the bare value",
-  ["tool-arguments"],
+  ["single-arg-tool"],
   [{"name": "lookup", "description": "Look up a record by its id.", "parameters": obj({"id": STR})}],
   'Call the `lookup` tool with `id` set to "A-17".', [{"name": "lookup", "arguments": {"id": "A-17"}}])
 
@@ -1341,35 +1341,35 @@ for probe, what, name in NAME_SHAPES:
       "Call the only tool you have been given, with `v` set to the integer 7.",
       [{"name": name, "arguments": SEVEN}])
 
-T("tool-choice-auto", "`tool_choice: auto` must be accepted and the requested call made", ["tool_choice"],
+T("tool-choice-auto", "`tool_choice: auto` must be accepted and the requested call made", ["tool-choice"],
   [RECORD], RECORD_PROMPT, RECORD_CALL, tool_choice="auto")
 
-T("tool-choice-required", "`tool_choice: required` must be accepted and the requested call made", ["tool_choice"],
+T("tool-choice-required", "`tool_choice: required` must be accepted and the requested call made", ["tool-choice"],
   [RECORD], RECORD_PROMPT, RECORD_CALL, tool_choice="required")
 
 T("tool-choice-named", "a `tool_choice` that names the tool must be accepted and the requested call made",
-  ["tool_choice"],
+  ["tool-choice"],
   [RECORD], RECORD_PROMPT, RECORD_CALL, tool_choice={"name": TOOL_NAME})
 
 T("tool-choice-none",
   "`tool_choice: none` must be accepted and must suppress the call even though the prompt asks for it",
-  ["tool_choice"],
+  ["tool-choice"],
   [RECORD], RECORD_PROMPT, [], tool_choice="none")
 
 T("parallel-false", "`parallel_tool_calls: false` must be accepted and the single requested call made",
-  ["parallel_tool_calls"],
+  ["parallel-tool-calls"],
   [RECORD], "Call the `record` tool once, with `v` set to the integer 7.", RECORD_CALL, parallel_tool_calls=False)
 
 T("nonstrict-unsupported-keyword",
   "a tool with `strict: false` whose parameters carry `minimum` must be accepted and called",
-  ["strict-false", "minimum"],
+  ["minimum"],
   [{"name": TOOL_NAME, "description": TOOL_DESCRIPTION, "parameters": W({"type": "integer", "minimum": 1}),
     "strict": False}],
   RECORD_PROMPT, RECORD_CALL)
 
 T("mixed-strict",
   "a strict tool and a non-strict tool in one request must both be accepted and both be called",
-  ["strict-false", "mixed-strict"],
+  ["strict-flag"],
   [{"name": TOOL_NAME, "description": TOOL_DESCRIPTION, "parameters": W(INT), "strict": True},
    {"name": "log_note", "description": "Write a note to the log.",
     "parameters": {"type": "object",
@@ -1391,11 +1391,26 @@ def tool_def(schema):
     return {"name": TOOL_NAME, "description": TOOL_DESCRIPTION, "parameters": schema}
 
 
+def feature_tag(name):
+    """`feature:<name>`, unless the name already carries a namespace such as `stress:unicode`."""
+    return name if ":" in name else "feature:" + name
+
+
+def strict_tags(test):
+    """The `strict:` tag states a fact about the request, so it is derived from it: `strict:off` when
+    nothing is sent for enforcement, `strict:mixed` when only some of the schemas are."""
+    default = test.get("request", {}).get("strict", True)
+    flags = ([default] if "output_schema" in test else []) + [t.get("strict", default) for t in test.get("tools", [])]
+    if not any(flags):
+        return ["strict:off"]
+    return ["strict:mixed"] if len(set(flags)) == 2 else []
+
+
 def expand(p):
     if p["section"] == "tooldef":
         return [expand_tooldef(p)]
     base = "kw/%s/%s" % (p["section"], p["probe"])
-    feature_tags = ["feature:" + f for f in p["features"]]
+    feature_tags = [feature_tag(f) for f in p["features"]]
     kind_tag = "probe:invalid" if p["invalid"] else "probe:accept"
     tests = []
 
@@ -1456,7 +1471,7 @@ def expand(p):
 def expand_tooldef(p):
     t = {"id": "kw/tooldef/%s/tool" % p["probe"], "kind": "feature",
          "description": "Tool definition: %s." % p["desc"],
-         "tags": ["feature:" + f for f in p["features"]] + ["path:tool", "probe:accept"],
+         "tags": [feature_tag(f) for f in p["features"]] + ["path:tool", "probe:accept"],
          "input": {"prompt": p["prompt"]}, "tools": p["tools"]}
     if p["tool_choice"] is not None:
         t["tool_choice"] = p["tool_choice"]
@@ -1496,6 +1511,8 @@ def build():
         for p in PROBES:
             if p["section"] == section:
                 tests.extend(expand(p))
+    for t in tests:
+        t["tags"] = t["tags"] + strict_tags(t)
     ids = [t["id"] for t in tests]
     assert len(ids) == len(set(ids)), "duplicate test ids"
     doc = fresh({

@@ -1542,7 +1542,7 @@ tests:
     description: "The portable invoice schema sent without strict enforcement; the baseline that shows what strict mode adds on this extraction."
     derived_from: {test: invoice-lines/portable, rules: [strict_off]}
     tags: ["task:extraction", "path:output", "feature:nullable", "feature:enum", "feature:format", "feature:pattern",
-      "feature:array-bounds", "feature:nested", "stress:missing-info"]
+      "feature:array-bounds", "feature:nested", "stress:missing-info", "strict:off"]
     input: *invoice_input
     output_schema_ref: invoice_portable
     request: {strict: false}

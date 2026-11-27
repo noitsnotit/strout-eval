@@ -1143,7 +1143,7 @@ tests:
     variant: canonical
     kind: task
     description: An array with uniqueItems fed from a source that repeats two values; hunts a rejected schema and a repeated or dropped value.
-    tags: ["feature:unique-items", "path:output"]
+    tags: ["feature:uniqueItems", "path:output"]
     input: &unique_items_input
       system: >-
         List the allergens that the dishes of the order contain, in the order in which the
@@ -1177,7 +1177,7 @@ tests:
     derived_from: {test: unique-items/canonical, rules: [unique_items_to_description]}
     kind: task
     description: uniqueItems is removed from the schema and restated in the description; hunts peanuts or soy listed once per dish.
-    tags: ["feature:unique-items", "path:output"]
+    tags: ["feature:uniqueItems", "path:output"]
     input: *unique_items_input
     output_schema:
       type: object
@@ -1422,7 +1422,7 @@ tests:
     variant: canonical
     kind: task
     description: A map with keys taken from the input, spelled as typed additionalProperties; hunts a rejected schema and a map that validates but comes back empty.
-    tags: ["feature:additional-properties", "path:output"]
+    tags: ["feature:additionalProperties", "path:output"]
     input: &map_open_keys_input
       system: >-
         Record the stock count for every SKU in the note. Copy each SKU exactly as written.
@@ -1452,7 +1452,7 @@ tests:
     derived_from: {test: map-open-keys/canonical, rules: [map_to_kv_array]}
     kind: task
     description: The map becomes an array of {key, value} objects; hunts a SKU listed twice or left out once keys are no longer unique by construction.
-    tags: ["feature:additional-properties", "path:output"]
+    tags: ["feature:additionalProperties", "path:output"]
     input: *map_open_keys_input
     output_schema:
       type: object
@@ -2287,7 +2287,7 @@ tests:
     variant: canonical
     kind: task
     description: A flat order schema with the default strict enforcement; the baseline for the non-strict run of the same request.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output"]
     input: &strict_order_input
       system: >-
         Extract the order from the customer's message. Use null for the delivery note when the
@@ -2323,7 +2323,7 @@ tests:
     derived_from: {test: strict-vs-prompt-only-order/canonical, rules: [strict_false]}
     kind: task
     description: The same request with strict off; hunts a markdown fence or prose around the JSON, "12" for 12, a missing required key and extra keys.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output", "strict:off"]
     input: *strict_order_input
     output_schema: *strict_order_schema
     request: {strict: false}
@@ -2338,7 +2338,7 @@ tests:
     variant: canonical
     kind: task
     description: A schema nested five levels deep with the default strict enforcement; the baseline for the non-strict run of the same request.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output"]
     input: &strict_nested_input
       system: >-
         Record the shipment. Copy names, codes and address parts exactly as written.
@@ -2421,7 +2421,7 @@ tests:
     derived_from: {test: strict-vs-prompt-only-nested/canonical, rules: [strict_false]}
     kind: task
     description: The same request with strict off; hunts a nested object returned as a JSON-encoded string, a flattened level and prose around the JSON.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output", "strict:off"]
     input: *strict_nested_input
     output_schema: *strict_nested_schema
     request: {strict: false}
@@ -2438,7 +2438,7 @@ tests:
     variant: canonical
     kind: task
     description: A 60-row array of small objects with the default strict enforcement; the baseline for the non-strict run of the same request.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output"]
     input: &strict_rows60_input
       system: >-
         Generate the seat map that the user describes. Output one entry per seat: row by row,
@@ -2496,7 +2496,7 @@ tests:
     derived_from: {test: strict-vs-prompt-only-rows60/canonical, rules: [strict_false]}
     kind: task
     description: The same request with strict off; hunts a missing comma or bracket deep in a long array, rows dropped or summarised, and prose around the JSON.
-    tags: ["feature:strict", "path:output"]
+    tags: ["feature:strict-flag", "path:output", "strict:off"]
     input: *strict_rows60_input
     output_schema: *strict_rows60_schema
     request: {strict: false, max_output_tokens: 16000}

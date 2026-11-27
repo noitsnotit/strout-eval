@@ -179,6 +179,12 @@ impl AppState {
     fn store_dataset(&self, d: &dataset::Loaded) -> String {
         let db = self.db.lock().unwrap();
         if let Ok(id) = db.query_row("SELECT id FROM datasets WHERE content_hash=?1", [&d.content_hash], |r| r.get::<_, String>(0)) {
+            // Same fingerprint, so the same dataset as far as results go. What the fingerprint leaves out
+            // (tags, descriptions, kinds, metadata) may still have been edited: keep the stored copy current.
+            let _ = db.execute(
+                "UPDATE datasets SET name=?2, version=?3, description=?4, n_tests=?5, warnings=?6, tests=?7 WHERE id=?1",
+                params![id, d.name, d.version, d.description, d.tests.len() as i64, json!(d.warnings).to_string(), Value::Array(d.tests.clone()).to_string()],
+            );
             return id;
         }
         let id = format!("ds_{}", &d.content_hash[..10]);

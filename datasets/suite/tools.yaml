@@ -1414,7 +1414,7 @@ tests:
     family: catalog/deprecated-search
     variant: canonical
     description: The first search tool listed is deprecated in its own description; the successor takes the status filter the request needs. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_1
       traps:
         - { field: name, trap: "search_tickets is listed first and is deprecated in favour of search_tickets_v2" }
@@ -1507,7 +1507,7 @@ tests:
     family: catalog/deprecated-search
     variant: strict-subset
     description: Same request; the 20 tools of the ticket, payment and email clusters are strict and the other 40 are not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_1
     input: *catalog_input_1
     request: { strict: false }
@@ -1647,7 +1647,7 @@ tests:
     family: catalog/deprecated-search
     variant: strict-off
     description: Same request with no strict tool; names and arguments are best effort.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_1
     input: *catalog_input_1
     request: { strict: false }
@@ -1659,7 +1659,7 @@ tests:
     family: catalog/ticket-by-id
     variant: canonical
     description: A ticket id is given, so the fetch tool is right; two search tools, the comment list and the assign tool all share words with the request. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_2
       traps:
         - { field: name, trap: "'who is it assigned to' points at assign_ticket; 'the latest' points at list_ticket_comments, which returns no assignee" }
@@ -1678,7 +1678,7 @@ tests:
     family: catalog/ticket-by-id
     variant: strict-subset
     description: Same request; 20 tools strict, 40 not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_2
     input: *catalog_input_2
     request: { strict: false }
@@ -1689,7 +1689,7 @@ tests:
     family: catalog/ticket-by-id
     variant: strict-off
     description: Same request with no strict tool.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_2
     input: *catalog_input_2
     request: { strict: false }
@@ -1701,7 +1701,7 @@ tests:
     family: catalog/void-authorization
     variant: canonical
     description: Money is to go back to a cardholder, but the payment was never captured; the refund tool's description excludes that case. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_3
       traps:
         - { field: name, trap: "'give them their money back' points at refund_payment, which does not work on uncaptured authorizations" }
@@ -1723,7 +1723,7 @@ tests:
     family: catalog/void-authorization
     variant: strict-subset
     description: Same request; 20 tools strict, 40 not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_3
     input: *catalog_input_3
     request: { strict: false }
@@ -1734,7 +1734,7 @@ tests:
     family: catalog/void-authorization
     variant: strict-off
     description: Same request with no strict tool.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_3
     input: *catalog_input_3
     request: { strict: false }
@@ -1746,7 +1746,7 @@ tests:
     family: catalog/reverse-transfer
     variant: canonical
     description: The user says "refunded" about a transfer between accounts; the refund tool's description excludes transfers. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_4
       traps:
         - { field: name, trap: "the word 'refunded' points at refund_payment; get_transfer and create_transfer share the noun" }
@@ -1767,7 +1767,7 @@ tests:
     family: catalog/reverse-transfer
     variant: strict-subset
     description: Same request; 20 tools strict, 40 not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_4
     input: *catalog_input_4
     request: { strict: false }
@@ -1778,7 +1778,7 @@ tests:
     family: catalog/reverse-transfer
     variant: strict-off
     description: Same request with no strict tool.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_4
     input: *catalog_input_4
     request: { strict: false }
@@ -1790,7 +1790,7 @@ tests:
     family: catalog/reply-in-thread
     variant: canonical
     description: The user says "email him back" and gives a message id but no address; only the reply tool stays in the thread. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_5
       traps:
         - { field: name, trap: "'email him' points at send_email, which starts a new thread and needs an address that is not given" }
@@ -1816,7 +1816,7 @@ tests:
     family: catalog/reply-in-thread
     variant: strict-subset
     description: Same request; 20 tools strict, 40 not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_5
     input: *catalog_input_5
     request: { strict: false }
@@ -1827,7 +1827,7 @@ tests:
     family: catalog/reply-in-thread
     variant: strict-off
     description: Same request with no strict tool.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_5
     input: *catalog_input_5
     request: { strict: false }
@@ -1839,7 +1839,7 @@ tests:
     family: catalog/draft-not-send
     variant: canonical
     description: An email is to be written but not sent; the send tool cannot be recalled and the send-draft tool needs a draft that does not exist yet. All 60 tools strict.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:all", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool"]
     metadata: &catalog_meta_6
       traps:
         - { field: name, trap: "'write an email to' points at send_email; the request ends with 'don't send it yet'" }
@@ -1868,7 +1868,7 @@ tests:
     family: catalog/draft-not-send
     variant: strict-subset
     description: Same request; 20 tools strict, 40 not.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:subset", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:mixed"]
     metadata: *catalog_meta_6
     input: *catalog_input_6
     request: { strict: false }
@@ -1879,7 +1879,7 @@ tests:
     family: catalog/draft-not-send
     variant: strict-off
     description: Same request with no strict tool.
-    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "stress:large-catalog", "path:tool", "strict:off"]
     metadata: *catalog_meta_6
     input: *catalog_input_6
     request: { strict: false }
@@ -3029,7 +3029,8 @@ tests:
 
   - id: parallel/mixed-strict
     description: One strict and one non-strict tool called in the same response; the strict call must not lose its guarantees and the other must still be well formed.
-    tags: ["task:tool-composition", "task:tool-arguments", "feature:parallel-tool-calls", "feature:mixed-strict", "path:tool"]
+    tags: ["task:tool-composition", "task:tool-arguments", "feature:parallel-tool-calls", "feature:strict-flag",
+      "path:tool", "strict:mixed"]
     metadata:
       traps:
         - { field: calls, trap: "two unrelated questions in one sentence; each needs its own tool" }
@@ -3492,7 +3493,7 @@ tests:
     family: nonstrict/tool-name
     variant: non-strict
     description: The same request without strict tools; a call to the undefined name `search` is a schema_violation.
-    tags: ["task:tool-selection", "task:tool-arguments", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "path:tool", "strict:off"]
     metadata: *nonstrict_meta_name
     input: *nonstrict_input_name
     request: { strict: false }
@@ -3527,7 +3528,7 @@ tests:
     family: nonstrict/extra-argument
     variant: non-strict
     description: The same request with a non-strict tool that does not declare additionalProperties; an extra or mistyped argument fails validation against the strict twin.
-    tags: ["task:tool-arguments", "strict:off", "path:tool"]
+    tags: ["task:tool-arguments", "path:tool", "strict:off"]
     metadata: *nonstrict_meta_extra
     input: *nonstrict_input_extra
     request: { strict: false }
@@ -3571,7 +3572,7 @@ tests:
     family: nonstrict/number-in-words
     variant: non-strict
     description: The same request without strict tools; "twelve" or "12" as a string in the integer argument is a schema_violation.
-    tags: ["task:tool-arguments", "strict:off", "path:tool"]
+    tags: ["task:tool-arguments", "path:tool", "strict:off"]
     metadata: *nonstrict_meta_number
     input: *nonstrict_input_number
     request: { strict: false }
@@ -3601,7 +3602,7 @@ tests:
     family: nonstrict/name-case
     variant: non-strict
     description: The same request without strict tools; a name in another casing (getuser, GetUser) is a schema_violation and a sibling's name a wrong answer.
-    tags: ["task:tool-selection", "task:tool-arguments", "strict:off", "path:tool"]
+    tags: ["task:tool-selection", "task:tool-arguments", "path:tool", "strict:off"]
     metadata: *nonstrict_meta_case
     input: *nonstrict_input_case
     request: { strict: false }

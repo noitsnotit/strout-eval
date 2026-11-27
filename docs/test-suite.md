@@ -117,6 +117,7 @@ id 形如 `kw/<分组>/<探针>/<output|tool|tempt>`。
 - **没有名为 `reasoning`、`thinking`、`trace` 的字段。** 需要理由的地方叫 `rationale`，要求一句话。
 - **任务里的 enum 值是 `lower_snake_case`**（ISO 货币和国家代码除外）。大小写问题由专门的探针测。
 - **不写 `temperature`。** 只有答案很长的测试自己设 `max_output_tokens`（16000 或 32000）。
+- **Tag 词表全套统一**（[规范 §4.2](dataset-spec.md)）：单个关键字照原样写（`feature:additionalProperties`），概念用连字符（`feature:array-bounds`），`strict:off` / `strict:mixed` 由请求本身推出，124 个 tag 里没有同义的两种写法。
 - **每个测试都带一个已知正确的答案**（由 checks 推出，或写在 `metadata.example` 里），用来离线自检，见第 4 节。
 
 ## 3. 怎么跑
@@ -198,4 +199,4 @@ python3 tools/gen_limits.py          # 重写 datasets/suite/limits.json
 strout-eval datasets check datasets/suite/<file>     # 改完任何文件后都跑一遍
 ```
 
-两个生成器都是确定性的：不改代码，重新生成的文件逐字节相同。其余八个文件是手写的 YAML，直接编辑。内置数据集按内容识别，改过的文件在下次启动时作为新版本载入，旧版本和它的历史结果保留。
+两个生成器都是确定性的：不改代码，重新生成的文件逐字节相同。其余八个文件是手写的 YAML，直接编辑。内置数据集按内容指纹识别：改了输入、schema 或评分的文件，下次启动时作为新版本载入，旧版本和它的历史结果保留；只改了 tag、描述这类不参与指纹的字段时，原地更新已有的那一份，历史结果照常对得上。

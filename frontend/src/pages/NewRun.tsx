@@ -19,6 +19,9 @@ export function NewRun() {
   const [datasetIds, setDatasetIds] = useState<string[]>([]);
   const [kinds, setKinds] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [tagQuery, setTagQuery] = useState("");
+  const [tagGroup, setTagGroup] = useState("");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [keyOf, setKeyOf] = useState<Record<string, string>>({});
   const [judge, setJudge] = useState("");
@@ -49,6 +52,14 @@ export function NewRun() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetIds]);
 
+  // A kind or tag that none of the ticked datasets has would silently filter everything out.
+  useEffect(() => {
+    const ticked = datasets.filter((d) => datasetIds.includes(d.id));
+    const keep = (cur: string[], ok: (v: string) => boolean) => (cur.every(ok) ? cur : cur.filter(ok));
+    setTags((cur) => keep(cur, (t) => ticked.some((d) => d.tags.includes(t))));
+    setKinds((cur) => keep(cur, (k) => ticked.some((d) => k in d.kinds)));
+  }, [datasetIds, datasets]);
+
   const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const chosen = datasets.filter((d) => datasetIds.includes(d.id));
   const tests = chosen.flatMap((d) => testsOf[d.id] ?? []);
@@ -57,6 +68,20 @@ export function NewRun() {
   for (const d of chosen) for (const [k, n] of Object.entries(d.kinds as Record<string, number>)) kindCounts[k] = (kindCounts[k] ?? 0) + n;
   const allTags = [...new Set(chosen.flatMap((d) => d.tags as string[]))].sort();
   const sameName = chosen.find((d) => chosen.some((o) => o.id !== d.id && o.name === d.name))?.name;
+  // The list is alphabetical so a dataset is always in the same place; the API returns newest first.
+  const listed = [...datasets].sort((a, b) => a.name.localeCompare(b.name));
+  const repeated = new Set(datasets.filter((d) => datasets.some((o) => o.id !== d.id && o.name === d.name)).map((d) => d.name));
+  /** The newest version of every dataset name. */
+  const newestOfEach = datasets.filter((d, i) => datasets.findIndex((o) => o.name === d.name) === i).map((d) => d.id);
+  // Tags come in groups ("feature:enum" is in "feature"). With many datasets there are well over a hundred,
+  // so the picker shows one group at a time, or the matches of a search.
+  const groupOf = (t: string) => (t.includes(":") ? t.slice(0, t.indexOf(":")) : "other");
+  const groups = [...new Set(allTags.map(groupOf))].sort((a, b) => Number(a === "other") - Number(b === "other") || a.localeCompare(b));
+  const group = groups.includes(tagGroup) ? tagGroup : groups[0] ?? "";
+  const query = tagQuery.trim().toLowerCase();
+  const shownTags = query ? allTags.filter((t) => t.toLowerCase().includes(query)) : allTags.filter((t) => groupOf(t) === group);
+  const tagCounts: Record<string, number> = {};
+  for (const t of tests) for (const x of (t.tags ?? []) as string[]) tagCounts[x] = (tagCounts[x] ?? 0) + 1;
   const provider = (pid: string) => providers.find((p) => p.id === pid);
   const usable = (pid: string) => pid === "mock" || !!provider(pid)?.has_key;
   const keyFor = (pid: string) => keyOf[pid] ?? provider(pid)?.keys?.[0]?.id ?? null;
@@ -162,15 +187,31 @@ export function NewRun() {
               {datasets.length === 0 ? (
                 <p className="dim">No datasets yet. <a href="#/datasets">Upload one</a>.</p>
               ) : (
-                <div className="options">
-                  {datasets.map((d) => (
-                    <label key={d.id} className={`option${datasetIds.includes(d.id) ? " on" : ""}`}>
-                      <input type="checkbox" checked={datasetIds.includes(d.id)} onChange={() => setDatasetIds(flip(datasetIds, d.id))} />
-                      <b>{d.name}</b>
-                      <small>{d.n_tests} tests{d.version ? `, v${d.version}` : ""}</small>
-                    </label>
-                  ))}
-                </div>
+                <>
+                  <div className="ds-bar">
+                    <span>
+                      {chosen.length} of {datasets.length} selected
+                      {chosen.length > 0 && <>, {totalTests.toLocaleString()} tests</>}
+                    </span>
+                    <span className="ds-actions">
+                      <button type="button" className="btn quiet tiny" onClick={() => setDatasetIds(newestOfEach)}>Select all</button>
+                      <button type="button" className="btn quiet tiny" disabled={datasetIds.length === 0} onClick={() => setDatasetIds([])}>Clear</button>
+                    </span>
+                  </div>
+                  <div className="ds-list">
+                    {listed.map((d) => {
+                      const on = datasetIds.includes(d.id);
+                      return (
+                        <label key={d.id} className={`ds${on ? " on" : ""}`} title={`${d.name}${d.version ? ` v${d.version}` : ""}${d.description ? `\n\n${d.description}` : ""}`}>
+                          <input type="checkbox" checked={on} onChange={() => setDatasetIds(flip(datasetIds, d.id))} />
+                          <span className="mono">{d.name}</span>
+                          {repeated.has(d.name) && <small>v{d.version || "?"}</small>}
+                          <b>{d.n_tests}</b>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
               )}
               {sameName && <Notice kind="warn">Two versions of {sameName} are ticked. Run them as separate evaluations and compare those.</Notice>}
               {chosen.length > 0 && (
@@ -186,14 +227,44 @@ export function NewRun() {
                   {allTags.length > 0 && (
                     <div className="narrow-row">
                       <span>Tags</span>
-                      {allTags.map((t: string) => (
-                        <Toggle key={t} on={tags.includes(t)} onClick={() => setTags(flip(tags, t))}>
-                          {t}
-                        </Toggle>
+                      {tags.map((t) => (
+                        <button key={t} type="button" className="toggle on" aria-label={`Remove tag ${t}`} onClick={() => setTags(flip(tags, t))}>
+                          {t} <i aria-hidden="true">×</i>
+                        </button>
                       ))}
+                      <button type="button" className={`toggle${tagsOpen ? "" : " add"}`} aria-expanded={tagsOpen} onClick={() => setTagsOpen(!tagsOpen)}>
+                        {tagsOpen ? "Done" : tags.length > 0 ? "+ Add" : "+ Filter by tag"}
+                      </button>
                     </div>
                   )}
-                  <small className="dim">{kinds.length + tags.length === 0 ? "Nothing selected runs every test." : "Only tests matching a selected kind and tag run."}</small>
+                  {tagsOpen && allTags.length > 0 && (
+                    <div className="tagpick">
+                      <div className="tagpick-head">
+                        <input className="input" type="search" placeholder={`Search ${allTags.length} tags`} aria-label="Search tags" value={tagQuery} onChange={(e) => setTagQuery(e.target.value)} />
+                        {!query && groups.length > 1 && (
+                          <Segmented
+                            label="Tag group"
+                            value={group}
+                            onChange={setTagGroup}
+                            options={groups.map((g) => ({ value: g, label: <>{g} <b>{allTags.filter((t) => groupOf(t) === g).length}</b></> }))}
+                          />
+                        )}
+                      </div>
+                      <div className="tagpick-list">
+                        {shownTags.length === 0 && <span className="dim">No tag contains "{tagQuery.trim()}".</span>}
+                        {shownTags.map((t) => (
+                          <Toggle key={t} on={tags.includes(t)} onClick={() => setTags(flip(tags, t))}>
+                            {query || !t.includes(":") ? t : t.slice(t.indexOf(":") + 1)} {tagCounts[t] !== undefined && <b>{tagCounts[t]}</b>}
+                          </Toggle>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <small className="dim">
+                    {kinds.length + tags.length === 0
+                      ? "No filter: every test of the selected datasets runs."
+                      : `${plan.tests.toLocaleString()} of ${totalTests.toLocaleString()} tests match${kinds.length > 0 && tags.length > 0 ? ": a selected kind and at least one selected tag" : ""}.`}
+                  </small>
                 </div>
               )}
             </div>

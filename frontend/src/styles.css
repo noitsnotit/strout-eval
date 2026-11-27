@@ -329,19 +329,35 @@ input[type="checkbox"] { accent-color: var(--text); width: 13px; height: 13px; m
 .row-label p { color: var(--text-3); font-size: 12.5px; }
 .row-label p.key-on { color: var(--text-2); }
 .row-body { display: grid; gap: 12px; justify-items: start; min-width: 0; }
-.row-body > .field, .row-body > .notice, .row-body > .target, .row-body > .fields, .row-body > .options { justify-self: stretch; }
+.row-body > .field, .row-body > .notice, .row-body > .target, .row-body > .fields, .row-body > .ds-bar, .row-body > .ds-list, .row-body > .narrow { justify-self: stretch; }
 
-.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
-.option { display: grid; gap: 1px; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 7px; cursor: pointer; }
-.option { position: relative; padding-left: 34px; }
-.option input { position: absolute; left: 12px; top: 12px; }
-.option small { color: var(--text-3); }
-.option:hover { border-color: #3b404b; }
-.option.on { border-color: var(--text); background: var(--panel); }
-.option:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* The dataset picker: one line per dataset, in as many columns as fit, so a long list stays short. */
+.ds-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px; color: var(--text-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ds-actions { display: flex; gap: 2px; margin-right: -7px; }
+.ds-list { columns: 3 220px; column-gap: 32px; margin-top: -6px; }
+.ds { display: flex; align-items: center; gap: 10px; height: 31px; border-bottom: 1px solid var(--line); break-inside: avoid; cursor: pointer; }
+.ds .mono { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds small { color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
+.ds b { margin-left: auto; font-weight: 400; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ds:hover .mono { color: var(--text); }
+.ds.on .mono { color: var(--text); font-weight: 500; }
+.ds.on b { color: var(--text-2); }
+.ds:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 4px; }
+.ds input:focus-visible { outline: none; }
 .narrow { display: grid; gap: 8px; }
 .narrow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .narrow-row > span { width: 40px; color: var(--text-3); font-size: 12px; }
+.narrow-row .toggle i { font-style: normal; color: var(--text-3); margin-right: -2px; }
+.narrow-row .toggle:hover i { color: var(--text); }
+.toggle.add { border-style: dashed; border-color: var(--line-2); }
+/* The tag picker: a search box, the tag groups, and a list that scrolls instead of growing. The list is four
+   and a half rows tall, so the cut row shows there is more. */
+.tagpick { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.tagpick-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tagpick-head .input { width: 190px; height: 28px; }
+.tagpick-head .seg { flex-wrap: wrap; }
+.seg button b { font-weight: 500; color: var(--text-3); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.tagpick-list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; max-height: 140px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 select.input {
   appearance: none; padding-right: 26px; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23a1a6b0' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");

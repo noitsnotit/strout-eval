@@ -13,12 +13,12 @@ strout-eval show grp_XXXX --json                # runs, per-test results, failur
 strout-eval result 23 --part verdict            # why one trial got its outcome
 ```
 
-- Model spec: `provider/model[:effort[,effort...]][@template][#key-name]`. Each effort is a separate run.
+- Model spec: `provider/model[:effort[,effort...]][@template][#key[,key...]]`. Each effort and each key is a separate run.
 - Repeat `-d` to run several datasets in one evaluation. Test ids in results are `<dataset name>/<test id>`.
 - `run` blocks until done. JSON goes to stdout; progress and errors go to stderr. Exit `1` means the command failed,
   `2` means a run was below `--fail-under`.
-- `mock/mock-strong`, `mock/mock-weak` and `mock/mock-reasoning` call nothing and need no key. Use them to check a
-  command before spending tokens. Their results say nothing about real models.
+- To check a command without spending tokens, set `STROUT_MOCK=1`: it adds `mock/mock-strong`, `mock/mock-weak` and
+  `mock/mock-reasoning`, which call nothing and need no key. Their results say nothing about real models.
 - Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Do not print them or write them to files.
 - A real run spends the user's API credit: calls = tests x trials x runs. Check the count with a small `--trials`
   and `--kind`/`--tag` filter first.

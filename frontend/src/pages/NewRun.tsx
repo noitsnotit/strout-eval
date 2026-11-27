@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { api, PROVIDER_NAME } from "../api";
 import { navigate, Notice, Segmented, Toggle } from "../ui";
 
-/** What is chosen for one model: every effort x template pair becomes its own run. "" means default / none. */
-type Pick = { efforts: string[]; templates: string[] };
+/** What is chosen for one model: every effort x template x key combination becomes its own run.
+ *  "" means the default effort, no template, or the provider's first key. */
+type Pick = { efforts: string[]; templates: string[]; keys: string[] };
 
 const DEFAULTS = { trials: 3, concurrency: 4, rps: 2, max_retries: 3, timeout_s: 120, max_output_tokens: 4096 };
+/** Providers in display order. The mock provider is listed by the backend only when it is switched on. */
 const ORDER = ["openai", "anthropic", "mock"];
 const id = (provider: string, model: string) => `${provider}|${model}`;
 
@@ -23,8 +25,10 @@ export function NewRun() {
   const [tagQuery, setTagQuery] = useState("");
   const [tagGroup, setTagGroup] = useState("");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const [keyOf, setKeyOf] = useState<Record<string, string>>({});
+  /** The keys last chosen for a model of each provider: the next model ticked there starts with the same ones. */
+  const [lastKeys, setLastKeys] = useState<Record<string, string[]>>({});
   const [judge, setJudge] = useState("");
+  const [judgeKey, setJudgeKey] = useState("");
   const [s, setS] = useState<Record<string, number>>(DEFAULTS);
   const [strict, setStrict] = useState("as-written");
   const [onUnsupported, setOnUnsupported] = useState("drop");
@@ -83,43 +87,53 @@ export function NewRun() {
   const tagCounts: Record<string, number> = {};
   for (const t of tests) for (const x of (t.tags ?? []) as string[]) tagCounts[x] = (tagCounts[x] ?? 0) + 1;
   const provider = (pid: string) => providers.find((p) => p.id === pid);
-  const usable = (pid: string) => pid === "mock" || !!provider(pid)?.has_key;
-  const keyFor = (pid: string) => keyOf[pid] ?? provider(pid)?.keys?.[0]?.id ?? null;
+  const order = ORDER.filter((pid) => providers.some((p) => p.id === pid));
+  const usable = (pid: string) => !!provider(pid)?.has_key;
+  const keysOf = (pid: string): any[] => provider(pid)?.keys ?? [];
+  const keyName = (pid: string, kid: string) => keysOf(pid).find((k) => k.id === kid)?.name ?? keysOf(pid)[0]?.name ?? "";
   const enabledModels = (pid: string): any[] => (catalog?.providers?.[pid]?.models ?? []).filter((m: any) => m.enabled);
   const templatesFor = (pid: string, model: string) => templates.filter((t) => t.provider === pid && (t.models.length === 0 || t.models.includes(model)));
 
-  const toggleModel = (k: string) =>
+  const toggleModel = (pid: string, k: string) =>
     setPicks((p) => {
       const next = { ...p };
       if (next[k]) delete next[k];
-      else next[k] = { efforts: [""], templates: [""] };
+      else {
+        const known = keysOf(pid).map((x) => x.id);
+        const keys = (lastKeys[pid] ?? []).filter((x) => known.includes(x));
+        next[k] = { efforts: [""], templates: [""], keys: keys.length ? keys : [known[0] ?? ""] };
+      }
       return next;
     });
-  /** Toggle one effort or template for a model. A model always keeps at least one of each. */
-  const toggleOption = (k: string, field: keyof Pick, v: string) =>
-    setPicks((p) => {
-      const list = flip(p[k][field], v);
-      return { ...p, [k]: { ...p[k], [field]: list.length ? list : [""] } };
-    });
+  /** Toggle one effort, template or key for a model. A model always keeps at least one of each. */
+  const toggleOption = (pid: string, k: string, field: keyof Pick, v: string) => {
+    const list = flip(picks[k][field], v);
+    const next = list.length ? list : [field === "keys" ? keysOf(pid)[0]?.id ?? "" : ""];
+    setPicks({ ...picks, [k]: { ...picks[k], [field]: next } });
+    if (field === "keys") setLastKeys({ ...lastKeys, [pid]: next });
+  };
 
-  // One run per chosen model x effort x template, in catalog order.
+  // One run per chosen model x effort x template x key, in catalog order.
   const runs = useMemo(() => {
     const out: any[] = [];
-    for (const pid of ORDER) {
+    for (const pid of order) {
+      const known = keysOf(pid).map((x) => x.id);
       for (const m of enabledModels(pid)) {
         const pick = picks[id(pid, m.id)];
         if (!pick || !usable(pid)) continue;
+        // A key that was removed under Providers since it was ticked falls back to the first one.
+        const keys = [...new Set(pick.keys.map((x) => (known.includes(x) ? x : known[0] ?? "")))];
         for (const effort of m.efforts.length ? pick.efforts : [""]) {
           for (const tpl of pick.templates) {
             if (tpl && !templatesFor(pid, m.id).some((t) => t.id === tpl)) continue;
-            out.push({ provider: pid, model: m.id, key: keyFor(pid), effort: effort || null, template: tpl || null });
+            for (const key of keys) out.push({ provider: pid, model: m.id, key: key || null, effort: effort || null, template: tpl || null });
           }
         }
       }
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picks, catalog, providers, templates, keyOf]);
+  }, [picks, catalog, providers, templates]);
 
   const plan = useMemo(() => {
     const picked = tests
@@ -144,7 +158,7 @@ export function NewRun() {
         dataset_ids: datasetIds,
         targets: runs,
         filter: { kinds, tags },
-        judge: judge ? { provider: jp, model: jm, key: keyFor(jp) } : null,
+        judge: judge ? { provider: jp, model: jm, key: (keysOf(jp).some((k) => k.id === judgeKey) ? judgeKey : keysOf(jp)[0]?.id) ?? null } : null,
         settings: {
           ...s,
           strict: strict === "non-strict" ? false : null,
@@ -274,14 +288,14 @@ export function NewRun() {
             <div className="row-label">
               <h2>Models</h2>
               <p>
-                Tick the models to run. Each reasoning effort and template you select for a model becomes its own run, so one model can be compared against
-                itself. <a href="#/providers">Choose which models appear here</a>.
+                Tick the models to run. Each reasoning effort, template and API key you select for a model becomes its own run, so one model can be
+                compared against itself. <a href="#/providers">Choose which models appear here</a>.
               </p>
             </div>
             <div className="row-body">
-              {ORDER.map((pid) => {
+              {order.map((pid) => {
                 const models = enabledModels(pid);
-                const keys: any[] = provider(pid)?.keys ?? [];
+                const keys = keysOf(pid);
                 return (
                   <div className="prov" key={pid}>
                     <div className="prov-head">
@@ -291,14 +305,7 @@ export function NewRun() {
                           No API key. <a href="#/providers">Add one</a> to use these models.
                         </span>
                       )}
-                      {keys.length > 1 && (
-                        <label className="prov-key">
-                          <span className="dim">Key</span>
-                          <select className="input" value={keyFor(pid) ?? ""} onChange={(e) => setKeyOf({ ...keyOf, [pid]: e.target.value })}>
-                            {keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-                          </select>
-                        </label>
-                      )}
+                      {keys.length > 1 && <span className="dim">{keys.length} keys: choose per model.</span>}
                     </div>
                     {models.length === 0 && <p className="dim prov-empty">No models switched on. Turn some on under Providers.</p>}
                     {models.map((m) => {
@@ -308,20 +315,20 @@ export function NewRun() {
                       return (
                         <div className={`pick${pick ? " on" : ""}`} key={m.id}>
                           <label className="pick-main">
-                            <input type="checkbox" disabled={!usable(pid)} checked={!!pick} onChange={() => toggleModel(k)} />
+                            <input type="checkbox" disabled={!usable(pid)} checked={!!pick} onChange={() => toggleModel(pid, k)} />
                             <span className="mono">{m.id}</span>
                             <span className="dim">{m.blurb}</span>
                           </label>
-                          {pick && (m.efforts.length > 0 || tpls.length > 0) && (
+                          {pick && (m.efforts.length > 0 || tpls.length > 0 || keys.length > 1) && (
                             <div className="pick-opts">
                               {m.efforts.length > 0 && (
                                 <div className="narrow-row" role="group" aria-label={`Reasoning effort for ${m.id}`}>
                                   <span>Effort</span>
-                                  <Toggle on={pick.efforts.includes("")} onClick={() => toggleOption(k, "efforts", "")}>
+                                  <Toggle on={pick.efforts.includes("")} onClick={() => toggleOption(pid, k, "efforts", "")}>
                                     default{m.default_effort ? ` (${m.default_effort})` : ""}
                                   </Toggle>
                                   {m.efforts.map((e: string) => (
-                                    <Toggle key={e} on={pick.efforts.includes(e)} onClick={() => toggleOption(k, "efforts", e)}>
+                                    <Toggle key={e} on={pick.efforts.includes(e)} onClick={() => toggleOption(pid, k, "efforts", e)}>
                                       {e}
                                     </Toggle>
                                   ))}
@@ -330,12 +337,22 @@ export function NewRun() {
                               {tpls.length > 0 && (
                                 <div className="narrow-row" role="group" aria-label={`Request template for ${m.id}`}>
                                   <span>Template</span>
-                                  <Toggle on={pick.templates.includes("")} onClick={() => toggleOption(k, "templates", "")}>
+                                  <Toggle on={pick.templates.includes("")} onClick={() => toggleOption(pid, k, "templates", "")}>
                                     none
                                   </Toggle>
                                   {tpls.map((t) => (
-                                    <Toggle key={t.id} on={pick.templates.includes(t.id)} onClick={() => toggleOption(k, "templates", t.id)}>
+                                    <Toggle key={t.id} on={pick.templates.includes(t.id)} onClick={() => toggleOption(pid, k, "templates", t.id)}>
                                       <span title={JSON.stringify(t.params)}>{t.name}</span>
+                                    </Toggle>
+                                  ))}
+                                </div>
+                              )}
+                              {keys.length > 1 && (
+                                <div className="narrow-row" role="group" aria-label={`API key for ${m.id}`}>
+                                  <span>Key</span>
+                                  {keys.map((key) => (
+                                    <Toggle key={key.id} on={pick.keys.includes(key.id)} onClick={() => toggleOption(pid, k, "keys", key.id)}>
+                                      <span title={`Ends in ${key.hint}${key.base_url ? `, sent to ${key.base_url}` : ""}`}>{key.name}</span>
                                     </Toggle>
                                   ))}
                                 </div>
@@ -357,9 +374,10 @@ export function NewRun() {
               <p>The model that scores judge checks. Without one, those checks are skipped, not failed.</p>
             </div>
             <div className="row-body">
+              <div className="judge-row">
               <select className="input judge-select" aria-label="Judge model" value={judge} onChange={(e) => setJudge(e.target.value)}>
                 <option value="">No judge</option>
-                {ORDER.filter(usable).map((pid) => (
+                {order.filter(usable).map((pid) => (
                   <optgroup key={pid} label={PROVIDER_NAME[pid]}>
                     {enabledModels(pid).map((m) => (
                       <option key={m.id} value={id(pid, m.id)}>
@@ -369,6 +387,12 @@ export function NewRun() {
                   </optgroup>
                 ))}
               </select>
+              {judge && keysOf(judge.split("|")[0]).length > 1 && (
+                <select className="input judge-key" aria-label="API key for the judge" value={keysOf(judge.split("|")[0]).some((k) => k.id === judgeKey) ? judgeKey : keysOf(judge.split("|")[0])[0].id} onChange={(e) => setJudgeKey(e.target.value)}>
+                  {keysOf(judge.split("|")[0]).map((k) => <option key={k.id} value={k.id}>key: {k.name}</option>)}
+                </select>
+              )}
+              </div>
             </div>
           </section>
 
@@ -439,6 +463,7 @@ export function NewRun() {
                     <b>{r.model}</b>
                     {r.effort && <em>{r.effort}</em>}
                     {r.template && <em>{tplName(r.template)}</em>}
+                    {keysOf(r.provider).length > 1 && <em className="key"><i>key</i>{keyName(r.provider, r.key)}</em>}
                   </span>
                 </li>
               ))}

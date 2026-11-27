@@ -42,7 +42,7 @@ pub enum Cmd {
     Providers,
     /// Show the model catalog, or switch models on and off.
     Models {
-        /// Only this provider: openai, anthropic or mock.
+        /// Only this provider: openai or anthropic.
         #[arg(long, short)]
         provider: Option<String>,
         #[command(subcommand)]
@@ -135,8 +135,8 @@ pub struct RunArgs {
     /// Dataset id or name. Repeat to run several datasets together in one evaluation.
     #[arg(long = "dataset", short, required = true, value_name = "DATASET")]
     pub datasets: Vec<String>,
-    /// What to run, repeatable: provider/model[:effort[,effort...]][@template][#key-name].
-    /// Each effort becomes its own run. Example: openai/gpt-6-luna:low,high@roomy
+    /// What to run, repeatable: provider/model[:effort[,effort...]][@template][#key[,key...]].
+    /// Each effort and each key becomes its own run. Example: openai/gpt-6-luna:low,high@roomy#default,work
     #[arg(long = "model", short, required = true, value_name = "SPEC")]
     pub models: Vec<String>,
     /// Model that scores judge checks, as provider/model[#key-name]. Without it those checks are skipped.
@@ -349,7 +349,7 @@ fn print_digest(d: &Value) {
     }
 }
 
-/// provider/model[:effort,...][@template][#key-name] into one target per effort.
+/// provider/model[:effort,...][@template][#key,...] into one target per effort and key.
 fn parse_spec(state: &AppState, spec: &str) -> Result<Vec<Value>, String> {
     let (rest, key_name) = match spec.rsplit_once('#') {
         Some((r, k)) => (r, Some(k)),
@@ -366,21 +366,29 @@ fn parse_spec(state: &AppState, spec: &str) -> Result<Vec<Value>, String> {
     let Some((provider, model)) = rest.split_once('/') else {
         return Err(format!("'{spec}' is not provider/model. Example: openai/gpt-6-luna:low"));
     };
-    let key = match key_name {
-        None => Value::Null,
-        Some(name) => {
-            let keys = state.keys.lock().unwrap();
-            match keys.iter().find(|k| k.provider == provider && k.name.eq_ignore_ascii_case(name)) {
-                Some(k) => json!(k.id),
-                None => {
-                    let have: Vec<&str> = keys.iter().filter(|k| k.provider == provider).map(|k| k.name.as_str()).collect();
-                    return Err(format!("No {provider} key named '{name}' in the environment. Found: {}.", if have.is_empty() { "none".into() } else { have.join(", ") }));
-                }
+    // Key names, like efforts, may be a comma-separated list: every key becomes its own run.
+    let mut keys: Vec<Value> = Vec::new();
+    for name in key_name.into_iter().flat_map(|k| k.split(',')).map(str::trim).filter(|k| !k.is_empty()) {
+        let known = state.keys.lock().unwrap();
+        match known.iter().find(|k| k.provider == provider && k.name.eq_ignore_ascii_case(name)) {
+            Some(k) => keys.push(json!(k.id)),
+            None => {
+                let have: Vec<&str> = known.iter().filter(|k| k.provider == provider).map(|k| k.name.as_str()).collect();
+                return Err(format!("No {provider} key named '{name}' in the environment. Found: {}.", if have.is_empty() { "none".into() } else { have.join(", ") }));
             }
         }
-    };
-    let one = |effort: Option<&str>| json!({ "provider": provider, "model": model, "key": key, "effort": effort, "template": template });
-    Ok(if efforts.is_empty() { vec![one(None)] } else { efforts.into_iter().map(|e| one(Some(e))).collect() })
+    }
+    if keys.is_empty() {
+        keys.push(Value::Null);
+    }
+    let efforts: Vec<Option<&str>> = if efforts.is_empty() { vec![None] } else { efforts.into_iter().map(Some).collect() };
+    let mut out = Vec::new();
+    for effort in &efforts {
+        for key in &keys {
+            out.push(json!({ "provider": provider, "model": model, "key": key, "effort": effort, "template": template }));
+        }
+    }
+    Ok(out)
 }
 
 async fn find_dataset(state: &AppState, wanted: &str) -> Result<String, String> {
@@ -631,7 +639,9 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
                         rows.push(vec![text(&p["id"]), text(&k["name"]), text(&k["hint"]), text(&k["base_url"]).replace('-', "default endpoint")]);
                     }
                 }
-                rows.push(vec!["mock".into(), "-".into(), "-".into(), "always available, calls nothing".into()]);
+                if mock_enabled() {
+                    rows.push(vec!["mock".into(), "-".into(), "-".into(), "STROUT_MOCK is set: calls nothing".into()]);
+                }
                 table(&["PROVIDER", "KEY", "ENDS IN", "ENDPOINT"], &rows);
             }
         }
@@ -652,7 +662,7 @@ async fn dispatch(state: &AppState, cmd: Cmd, json_out: bool) -> Result<i32, Str
             let Json(mut v) = get_catalog(State(state.clone())).await;
             if let Some(p) = &provider {
                 if v["providers"].get(p).is_none() {
-                    return Err(format!("Unknown provider '{p}'. Use openai, anthropic or mock."));
+                    return Err(format!("Unknown provider '{p}'. Use openai or anthropic."));
                 }
                 v["providers"].as_object_mut().unwrap().retain(|k, _| k == p);
             }

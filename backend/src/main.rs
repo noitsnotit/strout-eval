@@ -33,11 +33,20 @@ const BUILTIN_DATASETS: &[(&str, &str)] = &[
 ];
 const CATALOG: &str = include_str!("../../catalog/models.json");
 
+/// The mock provider calls nothing and fabricates responses. It exists to exercise the pipeline without
+/// a key (development, tests, demos) and stays out of the product unless STROUT_MOCK is set.
+pub fn mock_enabled() -> bool {
+    std::env::var("STROUT_MOCK").map_or(false, |v| !v.is_empty() && v != "0")
+}
+
 /// The model catalog: what each current model accepts, read from the providers' documentation.
 fn catalog() -> &'static Value {
     static C: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     C.get_or_init(|| {
         let mut c: Value = serde_json::from_str(CATALOG).expect("catalog/models.json is valid JSON");
+        if !mock_enabled() {
+            return c;
+        }
         c["providers"]["mock"] = json!({
             "effort_path": ["reasoning", "effort"],
             "caveats": ["Mock models call nothing. Their capabilities are invented so the interface can be tried without a key."],
@@ -285,7 +294,9 @@ async fn list_providers(State(s): State<AppState>) -> Json<Value> {
             })
         })
         .collect();
-    out.push(json!({ "id": "mock", "label": "Mock · no API calls", "has_key": true, "mock": true, "keys": [] }));
+    if mock_enabled() {
+        out.push(json!({ "id": "mock", "label": "Mock · no API calls", "has_key": true, "mock": true, "keys": [] }));
+    }
     Json(json!(out))
 }
 
@@ -344,9 +355,6 @@ async fn key_models(State(s): State<AppState>, Path(id): Path<String>) -> ApiRes
     }
 }
 
-async fn mock_models() -> Json<Value> {
-    Json(json!({ "models": ["mock-strong", "mock-weak"] }))
-}
 
 // --------------------------------------------------------------------- catalog and templates
 
@@ -691,6 +699,9 @@ fn resolve_target(s: &AppState, t: &TargetBody) -> Result<Resolved, ApiError> {
     let refused = if refuses_temperature { vec!["temperature".to_string()] } else { vec![] };
 
     if t.provider == "mock" {
+        if !mock_enabled() {
+            return Err(fail(StatusCode::BAD_REQUEST, "The mock provider is switched off. Start with STROUT_MOCK=1 to use it."));
+        }
         let target = providers::Target { provider: "mock".into(), model, api_key: String::new(), base_url: None, extra };
         return Ok(Resolved { target, key_name: None, effort, template, refused });
     }
@@ -1045,7 +1056,6 @@ async fn serve(state: AppState, addr: Option<String>, db: &str) {
     let api = Router::new()
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/providers", get(list_providers))
-        .route("/providers/mock/models", get(mock_models))
         .route("/providers/:id/keys", post(add_key))
         .route("/keys/:id", delete(remove_key))
         .route("/keys/:id/models", get(key_models))

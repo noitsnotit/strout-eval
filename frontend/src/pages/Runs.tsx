@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ago, compact, isActive, ms, pct } from "../api";
-import { Empty, navigate, Notice, RunName, Status, Strip, usePolling } from "../ui";
+import { Empty, keyMatters, navigate, Notice, RunName, Status, Strip, usePolling } from "../ui";
 
 /** Home: every evaluation (one dataset, one or more models started together), newest first. */
 export function Runs() {
@@ -38,7 +38,7 @@ export function Runs() {
           <p>An evaluation runs one dataset against one or more models and grades every response.</p>
           <ol className="steps">
             <li>
-              <a href="#/providers">Add an API key</a> for OpenAI or Anthropic, or skip this and use the Mock provider.
+              <a href="#/providers">Add an API key</a> for OpenAI or Anthropic.
             </li>
             <li>
               <a href="#/new">Start an evaluation</a> with the built-in example dataset.
@@ -84,7 +84,7 @@ export function Runs() {
                         <input type="checkbox" aria-label={`Select ${r.model} to compare`} checked={picked.includes(r.id)} onChange={() => toggle(r.id)} />
                       </span>
                       <span className="eval-model">
-                        <RunName run={r} />
+                        <RunName run={r} showKey={keyMatters(r, g.runs)} />
                         {r.status !== "completed" && <Status status={r.status} done={s.done} total={r.total} />}
                       </span>
                       <Strip outcomes={s.outcomes} total={r.total} />

@@ -79,17 +79,20 @@ export function Status({ status, done, total }: { status: string; done?: number;
 }
 
 /** How a run is named everywhere: model, then the effort and template that set it apart, then the provider. */
-export function RunName({ run }: { run: any }) {
+/** True when `runs` use more than one API key of this run's provider, so the key is part of what tells them apart. */
+export function keyMatters(run: any, runs: any[]) {
+  return runs.some((o) => o.provider === run.provider && (o.config?.key_name ?? "") !== (run.config?.key_name ?? ""));
+}
+
+export function RunName({ run, showKey = false }: { run: any; showKey?: boolean }) {
   const c = run.config ?? {};
   return (
     <span className="model">
       <b>{run.model}</b>
       {c.effort && <em title="Reasoning effort">{c.effort}</em>}
       {c.template?.name && <em title="Request template">{c.template.name}</em>}
-      <small>
-        {PROVIDER_NAME[run.provider] ?? run.provider}
-        {c.key_name && c.key_name !== "default" ? ` (${c.key_name})` : ""}
-      </small>
+      {c.key_name && (showKey || c.key_name !== "default") && <em className="key" title="API key"><i>key</i>{c.key_name}</em>}
+      <small>{PROVIDER_NAME[run.provider] ?? run.provider}</small>
     </span>
   );
 }

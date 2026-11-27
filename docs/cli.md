@@ -9,6 +9,8 @@ calls and uses the same database, so an evaluation started from the shell shows 
 - API keys come from the environment: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. Extra named keys:
   `OPENAI_API_KEY_WORK` is the key named `work`, and `OPENAI_BASE_URL_WORK` is its endpoint.
 - Database: `--db FILE`, else `$STROUT_DB`, else `~/.strout-eval/strout-eval.sqlite`.
+- `STROUT_MOCK=1` adds a mock provider that calls nothing (`mock/mock-strong`, `mock/mock-weak`,
+  `mock/mock-reasoning`): a way to try a command or the UI without a key. It is off otherwise.
 
 ## Install
 
@@ -57,13 +59,14 @@ Repeat `-d` to run several datasets together in one evaluation: `-d strout-examp
 pooled into each run, and a test is addressed as `<dataset name>/<test id>`, so two datasets can use the same test
 ids. Two versions of the same dataset cannot share an evaluation; run them separately and compare.
 
-A model spec is `provider/model[:effort[,effort...]][@template][#key-name]`.
+A model spec is `provider/model[:effort[,effort...]][@template][#key[,key...]]`.
 
 - Each effort becomes its own run, so `:low,high` is two runs of the same model.
 - Leave the effort out to use the model's default. An effort the catalog does not list for the model is rejected
   before anything is sent.
 - `@template` applies a request template by name. Template parameters are merged first, then the effort.
-- `#key-name` picks a named key; without it the provider's first key is used.
+- `#key` picks a named key; without it the provider's first key is used. Several keys, comma-separated, give one run
+  per key, so `openai/gpt-6-luna#default,work` runs the same model under both and puts them side by side.
 
 Options: `--kind` and `--tag` (repeatable) filter tests; `--trials`, `--concurrency`, `--rps`, `--retries`,
 `--timeout`, `--max-output-tokens`, `--temperature`; `--non-strict` runs the baseline without schema enforcement;
@@ -82,8 +85,8 @@ new requests, waits for those in flight, and still prints the results so far.
   "runs": [
     {
       "id": "run_7f5f056d00",
-      "label": "mock/mock-reasoning:low@roomy",
-      "provider": "mock", "model": "mock-reasoning", "effort": "low", "template": "roomy", "key": null,
+      "label": "openai/gpt-6-luna:low@roomy#work",
+      "provider": "openai", "model": "gpt-6-luna", "effort": "low", "template": "roomy", "key": "work",
       "request_params": {"max_output_tokens": 25000, "reasoning": {"effort": "low"}},
       "status": "completed",
       "calls": 15,
@@ -107,7 +110,7 @@ new requests, waits for those in flight, and still prints the results so far.
   ],
   "failures": [
     {"result_id": 23, "test_id": "strout-example/order-extract/no-bounds", "run_id": "run_7f5f056d00",
-     "run": "mock/mock-reasoning:low@roomy", "trial": 1, "outcome": "wrong_answer", "expected_outcome": "pass"}
+     "run": "openai/gpt-6-luna:low@roomy#work", "trial": 1, "outcome": "wrong_answer", "expected_outcome": "pass"}
   ]
 }
 ```

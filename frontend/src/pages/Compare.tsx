@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { api, compact, isActive, ms, OUTCOMES, OUTCOME_LABEL, pct } from "../api";
-import { Dot, navigate, Notice, RunName, Segmented, Status, Strip, Toggle, usePolling } from "../ui";
+import { Dot, keyMatters, navigate, Notice, RunName, Segmented, Status, Strip, Toggle, usePolling } from "../ui";
 import { Inspector } from "./RunDetail";
 
 type Cell = { n: number; success: number; outcomes: Record<string, number>; trials: any[] };
@@ -163,7 +163,7 @@ export function Matrix({ group, runs: runIds, selected }: { group?: string; runs
             {runs.map((r) => (
               <th key={r.id} className="c-run">
                 <div className="rh-top">
-                  <RunName run={r} />
+                  <RunName run={r} showKey={keyMatters(r, runs)} />
                   {r.status !== "completed" && <Status status={r.status} done={r.summary.done} total={r.total} />}
                   <button className="btn quiet tiny rh-del" onClick={() => removeRun(r)}>Delete</button>
                 </div>

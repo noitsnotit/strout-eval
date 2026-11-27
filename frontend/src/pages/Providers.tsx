@@ -335,7 +335,7 @@ export function Providers() {
     <div className="page">
       <div className="head">
         <h1>Providers</h1>
-        <Segmented label="Provider" value={pid} onChange={setPid} options={["openai", "anthropic", "mock"].map((x) => ({ value: x, label: PROVIDER_NAME[x] }))} />
+        <Segmented label="Provider" value={pid} onChange={setPid} options={["openai", "anthropic", "mock"].filter((x) => providers.some((q: any) => q.id === x)).map((x) => ({ value: x, label: PROVIDER_NAME[x] }))} />
         <span className="dim">{p?.label}</span>
       </div>
       {error && <Notice>{error}</Notice>}

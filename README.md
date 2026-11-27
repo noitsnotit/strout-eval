@@ -5,7 +5,7 @@ Schemas are sent exactly as the dataset writes them; every call is graded into o
 (`schema_rejected` → `api_error` → `refusal` → `truncated` → `invalid_json` → `schema_violation` →
 `constraint_violation` → `wrong_answer` → `pass`).
 
-Providers: OpenAI Responses API, Anthropic Messages API, and a Mock provider that calls nothing.
+Providers: OpenAI Responses API and Anthropic Messages API.
 
 ## Run it
 
@@ -21,7 +21,7 @@ The same binary is a CLI that shares the UI's database, which is the easiest way
 evaluations and read results. See [docs/cli.md](docs/cli.md).
 
 ```sh
-strout-eval run -d strout-example -m mock/mock-strong -m mock/mock-reasoning:low,high
+strout-eval run -d strout-example -m openai/gpt-6-luna:low,high -m anthropic/claude-haiku-5-5
 strout-eval show grp_XXXX --json
 ```
 
@@ -42,7 +42,9 @@ listed. When starting an evaluation you tick models and choose reasoning efforts
 **API keys.** Add them on the Providers page, or set them in the environment before starting. A provider can hold
 several named keys, each with its own base URL: `OPENAI_API_KEY` is the key named `default`, `OPENAI_API_KEY_WORK`
 one named `work`, and `OPENAI_BASE_URL_WORK` its endpoint (same pattern with `ANTHROPIC_`). Keys stay in memory; they
-are never written to the database or to stored requests. Runs record the key's name.
+are never written to the database or to stored requests. Runs record the key's name. When a provider has more than
+one key, each ticked model gets a Key row next to its reasoning efforts: every key you select there is its own run,
+so the same model can be run under two keys (two organisations, a gateway and the public endpoint) and compared.
 
 **Temperature.** Not sent unless a test or the run settings ask for it. For models the catalog says refuse it, it is
 left out up front and the run is marked. For other models that reject it, the runner drops it, retries and marks the
@@ -90,7 +92,7 @@ including what to set when running the two large probe datasets (`--timeout 240`
 | `backend/src/providers.rs` | Request builders and response parsers for both APIs |
 | `backend/src/grader.rs` | Grading pipeline: parse, schema, constraints, checks, judge |
 | `backend/src/runner.rs` | Concurrency, rate limit, retries, cancellation |
-| `backend/src/mock.rs` | Mock provider |
+| `backend/src/mock.rs` | Mock provider for development: calls nothing, off unless `STROUT_MOCK=1` |
 | `backend/src/main.rs` | HTTP API and SQLite storage |
 | `frontend/src` | React UI |
 
